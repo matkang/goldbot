@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.4';
+const VERSION = '1.5.6';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -267,7 +267,7 @@ async function tfBars(sym, tf) {
   if (tf === '5') return S.bars[sym] || [];
   const k = `${sym}:${tf}`;
   const c = tfCache[k];
-  if (c && Date.now() - c.at < 60e3) return c.bars;
+  if (c && Date.now() - c.at < (tf === '1' ? 15e3 : 60e3)) return c.bars;
   const bars = await S.market.klines(sym, tf, 300);
   const closed = bars.slice(0, -1);
   tfCache[k] = { at: Date.now(), bars: closed, live: bars[bars.length - 1] };
@@ -457,10 +457,10 @@ function renderBal() {
 }
 
 function renderTools() {
-  $('#tfs').innerHTML = [['5', '5m'], ['15', '15m'], ['60', '1H']].map(([v, l]) => `<button type="button" class="${ui.tf === v ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
+  $('#tfs').innerHTML = [['1', '1m'], ['5', '5m'], ['15', '15m'], ['60', '1H']].map(([v, l]) => `<button type="button" class="${ui.tf === v ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
   const inds = [...Object.entries(LINES).map(([k, v]) => [k, v.name]), ['bb', '볼린저'], ['vol', '거래량'], ['rsi', 'RSI']];
   $('#inds').innerHTML = inds.map(([k, n]) => `<button type="button" class="ind ${ui.ind[k] ? 'on' : ''}" data-ind="${k}">${n}</button>`).join('');
-  $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트 실시간 시세 · ${{ 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
+  $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트 실시간 시세 · ${{ 1: '1분봉', 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
   renderPosBox();
 }
 
@@ -554,8 +554,15 @@ async function drawChart() {
       bars = (await tfBars(sym, ui.tf)).slice();
       const c = tfCache[`${sym}:${ui.tf}`];
       if (c && c.live) {
-        const lv = { ...c.live };
         const tk = S.tickers[sym];
+        const ms = Number(ui.tf) * 60e3;
+        let lv = { ...c.live };
+        // 받아 둔 진행 중 봉의 시간이 지났으면 닫고 새 봉을 현재가로 시작(1분봉이 캐시 사이에도 맞게 움직이도록)
+        for (let k = 0; k < 120 && Date.now() >= lv.t + ms; k += 1) {
+          bars.push(lv);
+          const o = lv.c;
+          lv = { t: lv.t + ms, o, h: o, l: o, c: o, v: 0 };
+        }
         if (tk && tk.last) { lv.c = tk.last; lv.h = Math.max(lv.h, tk.last); lv.l = Math.min(lv.l, tk.last); }
         bars.push(lv);
       }
@@ -647,11 +654,12 @@ function renderAuto() {
     const trades = Object.entries(S.run.trades || {});
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')}</p>
       <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
+      <p class="dim">익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
       <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
-    body = `<p class="dim">${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
+    body = `<p class="dim">${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
@@ -861,6 +869,8 @@ const RENDER = {
         ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
         ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
         ${num('f-tp', '익절', a.tpPct, 1, 200, 1, '% 수익')}
+        ${num('f-slpct', '손절', a.slPct || 0, 0, 99, 1, '% 손실')}
+        <p class="dim small">손절 0 = 안 씀(아래 자동 손절만). 둘 다 켜면 더 빨리 끊는 쪽을 써요. 물타기로 평단이 바뀌면 손절도 다시 계산해요.</p>
         ${num('f-trades', '최대 매매', a.maxTrades, 1, 200, 1, '회')}
         ${num('f-hours', '실행 시간', a.hours, 1, 72, 1, '시간')}
         <label class="field sw"><span>추세 반대(약한) 신호 건너뛰기</span><input type="checkbox" id="f-weak" ${a.skipWeak ? 'checked' : ''}></label>
@@ -928,7 +938,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
+            ...a, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),

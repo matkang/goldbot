@@ -2,7 +2,7 @@
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
 import { S, emit, log, saveRun, posOf, unit } from './state.js';
 import { explain, roundStep } from './bybit.js';
-import { analyze, entryPlan, tpPrice, autoSlPrice, dcaDue, short } from './strategy.js';
+import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short } from './strategy.js';
 
 let refreshFn = async () => {};
 let meetingFn = null;
@@ -190,13 +190,14 @@ async function open(sym, side, an, px) {
   if (plan.tooSmall) { log('err', sym, `${short(sym)} 잔고가 적어 최소 주문 수량(${plan.minQty})을 못 맞춰요`); return; }
   await S.client.setLeverage(sym, lev);
   const tp = roundStep(tpPrice(px, side, lev, cfg.tpPct), inst.tick);
-  await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, linkId: `bd-${Date.now()}` });
+  const sl0 = cfg.slPct > 0 ? roundStep(fixedSlPrice(px, side, lev, cfg.slPct), inst.tick) : undefined;
+  await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl: sl0, linkId: `bd-${Date.now()}` });
   S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev };
   await saveRun();
-  log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}`);
+  log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
   await refreshFn();
   const p = posOf(sym);
-  if (p && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst);
+  if (p && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst, 1);
 }
 
 async function manage(sym, pos, t, an, cfg) {
@@ -221,20 +222,30 @@ async function manage(sym, pos, t, an, cfg) {
     if (p) {
       const tp = roundStep(tpPrice(p.avg, p.side, p.lev, cfg.tpPct), inst.tick);
       await S.client.setTpSl(sym, { tp });
-      if (cfg.autoSl && t.stage >= cfg.slAfterStage) await placeSl(sym, p, inst);
+      if (cfg.slPct > 0 || (cfg.autoSl && t.stage >= cfg.slAfterStage)) await placeSl(sym, p, inst, t.stage);
     }
     return;
   }
   // 손절이 빠져 있으면 다시 걸기
-  if (cfg.autoSl && t.stage >= cfg.slAfterStage && !pos.sl) await placeSl(sym, pos, inst);
+  if (!pos.sl && (cfg.slPct > 0 || (cfg.autoSl && t.stage >= cfg.slAfterStage))) await placeSl(sym, pos, inst, t.stage);
 }
 
-async function placeSl(sym, p, inst) {
+// 손절가 정하기: ① 설정한 손절 %(증거금 대비) ② 자동 손절(정한 차수 뒤, 청산가까지 거리의 %)
+// 둘 다 해당되면 평단에 더 가까운 쪽(더 빨리 끊는 쪽)을 씀. 평단이 바뀌면(물타기) 다시 계산.
+async function placeSl(sym, p, inst, stage) {
   const cfg = S.settings.auto;
-  if (!p.liq) { log('err', sym, `${short(sym)} 청산가를 몰라 자동 손절을 못 걸었어요`); return; }
-  const sl = roundStep(autoSlPrice(p.avg, p.liq, cfg.slDistPct), inst.tick);
+  const long = p.side === 'long';
+  const cands = [];
+  if (cfg.slPct > 0) cands.push({ v: fixedSlPrice(p.avg, p.side, p.lev, cfg.slPct), why: `증거금 대비 -${cfg.slPct}%` });
+  if (cfg.autoSl && stage >= cfg.slAfterStage) {
+    if (p.liq) cands.push({ v: autoSlPrice(p.avg, p.liq, cfg.slDistPct), why: `청산가까지 거리의 ${cfg.slDistPct}%` });
+    else if (!cands.length) { log('err', sym, `${short(sym)} 청산가를 몰라 자동 손절을 못 걸었어요`); return; }
+  }
+  if (!cands.length) return;
+  const best = cands.reduce((a, b) => ((long ? b.v > a.v : b.v < a.v) ? b : a));
+  const sl = roundStep(best.v, inst.tick);
   await S.client.setTpSl(sym, { sl });
-  log('sl', sym, `${short(sym)} 자동 손절 ${sl} (청산가 ${p.liq}까지 거리의 ${cfg.slDistPct}%)`);
+  log('sl', sym, `${short(sym)} 손절 ${sl} (${best.why})`);
 }
 
 // 앱을 나갔다 돌아왔을 때(또는 다시 불러왔을 때) 그사이 놓친 5분봉 판단을 한 번 따라잡음

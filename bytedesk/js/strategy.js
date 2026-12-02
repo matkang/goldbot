@@ -13,6 +13,7 @@ export const DEFAULTS = Object.freeze({
     lev: 20,          // 배율
     firstPct: 10,     // 1차 진입 증거금 = 사용 가능 잔고의 %
     tpPct: 10,        // 익절 = 증거금 대비 수익률(ROE) %
+    slPct: 0,         // 손절 = 증거금 대비 손실률(ROE) %, 0 = 안 씀(아래 '자동 손절'만)
     maxTrades: 20,    // 이번 실행에서 최대 몇 번 매매
     hours: 12,        // 몇 시간 동안 돌릴지
     skipWeak: false,  // 추세 반대(약한) 신호 건너뛰기
@@ -115,6 +116,12 @@ export function entryPlan({ available, price, lev, pct, inst }) {
 export function tpPrice(avg, side, lev, tpPct) {
   const move = tpPct / 100 / lev;
   return side === 'long' ? avg * (1 + move) : avg * (1 - move);
+}
+
+// 증거금 대비 손실률로 정한 손절가
+export function fixedSlPrice(avg, side, lev, slPct) {
+  const move = slPct / 100 / lev;
+  return side === 'long' ? avg * (1 - move) : avg * (1 + move);
 }
 
 export function autoSlPrice(avg, liq, distPct) {
