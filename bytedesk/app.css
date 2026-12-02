@@ -297,3 +297,17 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .pb-row:first-of-type { border-top: 0; }
 .pb-row b { font-size: 20px; }
 .pb-s.long { color: #36e07f; } .pb-s.short { color: #ff5c5c; }
+
+.pbox { margin-top: 8px; background: #14142a; border: 3px solid #0b0b18; box-shadow: inset 0 0 0 2px #2e2e58; padding: 6px 8px; }
+.pbox-h { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: #9a9bd0; margin-bottom: 5px; }
+.pbox-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 5px; align-items: stretch; }
+.pbox-side { font-size: 17px; }
+.v-long .pbox-side { color: #36e07f; } .v-short .pbox-side { color: #ff5c5c; } .v-flat .pbox-side { color: #ffd75e; }
+.pc { border: 2px solid #3a3a6a; padding: 2px 4px; min-width: 0; }
+.pc.sl { border-color: #7a2a35; } .pc.tp { border-color: #2a6a40; }
+.pc small { display: block; font-size: 10.5px; color: #9a9bd0; white-space: nowrap; overflow: hidden; }
+.pc small i { font-style: normal; } .pc.sl small i { color: #ff7a85; } .pc.tp small i { color: #5fe39a; }
+.pc b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc.now { border-color: currentColor; }
+.pc.now b { font-size: 15px; }
+.pc.now em { display: block; font-style: normal; font-size: 10px; color: #9a9bd0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -84,9 +84,8 @@ export function onPrice(sym, price) {
   else if (p.sl && (long ? price <= p.sl : price >= p.sl)) hit = ['손절', p.sl];
   else if (p.tp && (long ? price >= p.tp : price <= p.tp)) hit = ['익절', p.tp];
   if (!hit) return;
-  if (hit[0] === '청산') { // 격리 증거금을 잃음
-    const dir = long ? 1 : -1;
-    const loss = (liq - p.avg) * p.size * dir;
+  if (hit[0] === '청산') { // 바이비트처럼 격리 증거금 전부를 잃음(유지 증거금 포함)
+    const loss = -(p.size * p.avg) / p.lev;
     st.balance += loss;
     p.realized += loss;
     p.exitValue += p.size * liq; p.exitQty += p.size; p.size = 0;

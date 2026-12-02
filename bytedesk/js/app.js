@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -405,9 +405,37 @@ function renderTools() {
   const inds = [...Object.entries(LINES).map(([k, v]) => [k, v.name]), ['bb', '볼린저'], ['vol', '거래량'], ['rsi', 'RSI']];
   $('#inds').innerHTML = inds.map(([k, n]) => `<button type="button" class="ind ${ui.ind[k] ? 'on' : ''}" data-ind="${k}">${n}</button>`).join('');
   $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트 실시간 시세 · ${{ 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
-  const m = officeView && officeView.lastMeeting(ui.sym);
+  renderPosBox();
+}
+
+// 차트 아래 박스: 포지션이 있으면 포지션(평단·손절·목표·실시간 수익률), 없으면 마지막 회의 판정(진입가 대비 실시간 %)
+function renderPosBox() {
   const vm = $('#verdictmini');
-  vm.innerHTML = m ? `<div class="vmini v-${m.final}"><b>${m.final === 'flat' ? '관망' : m.final.toUpperCase()}</b><span>${esc(m.planText || m.summary)}</span></div>` : '';
+  if (!vm) return;
+  const p = posOf(ui.sym);
+  const m = officeView && officeView.lastMeeting(ui.sym);
+  let d = null;
+  if (p) {
+    const lp = livePnl(p);
+    d = { label: `내 포지션 · ${p.lev}배`, side: p.side, entry: p.avg, sl: p.sl, tp: p.tp, now: lp.roe, sub: `${signed(lp.upl)} ${unit()}`, nowLabel: '수익률' };
+  } else if (m && m.plan) {
+    const t = S.tickers[ui.sym];
+    const px = (t && t.last) || m.price;
+    const mv = ((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1);
+    d = { label: '회의 판정 (진입 안 함)', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp, now: mv, sub: '진입가 대비 가격', nowLabel: '현재' };
+  } else if (m) {
+    vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정 · ${esc(m.summary)}</span></div></div>`;
+    return;
+  }
+  if (!d) { vm.innerHTML = ''; return; }
+  const pc = (v) => (v ? `${(((v / d.entry) - 1) * 100) >= 0 ? '+' : ''}${(((v / d.entry) - 1) * 100).toFixed(2)}%` : '');
+  vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}</span></div>
+    <div class="pbox-row">
+      <div class="pc"><small>${p ? '평단' : '진입'}</small><b>${fmtPrice(d.entry)}</b></div>
+      <div class="pc sl"><small>손절 <i>${pc(d.sl)}</i></small><b>${d.sl ? fmtPrice(d.sl) : '없음'}</b></div>
+      <div class="pc tp"><small>목표 <i>${pc(d.tp)}</i></small><b>${d.tp ? fmtPrice(d.tp) : '없음'}</b></div>
+      <div class="pc now ${d.now >= 0 ? 'up' : 'down'}" id="pboxnow"><small>${d.nowLabel}</small><b>${signed(d.now, 2)}%</b><em>${esc(d.sub)}</em></div>
+    </div></div>`;
 }
 
 async function drawChart() {
@@ -416,7 +444,9 @@ async function drawChart() {
   let bars;
   if (ui.tf === '5') {
     bars = (S.bars[sym] || []).slice();
-    const live = S.live[sym];
+    const live = S.live[sym] ? { ...S.live[sym] } : null;
+    const tk = S.tickers[sym];
+    if (live && tk && tk.last) { live.c = tk.last; live.h = Math.max(live.h, tk.last); live.l = Math.min(live.l, tk.last); }
     if (live) bars.push(live);
   } else {
     try {
@@ -431,7 +461,8 @@ async function drawChart() {
     } catch { bars = []; }
     if (sym !== ui.sym) return;
   }
-  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf });
+  const m = officeView && officeView.lastMeeting(sym);
+  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan ? m.plan : null });
 }
 
 function updateRoe() {
@@ -911,10 +942,10 @@ async function boot() {
     updateOffice(what);
     if (!$('#panel-trade').hidden) {
       if (what === 'ticker') {
-        renderPxHead(); updateRoe(); if (ui.tf !== '5') drawChart();
+        renderPxHead(); updateRoe(); renderPosBox(); drawChart();
         document.querySelectorAll('[data-roe]').forEach((e) => { const p = posOf(e.dataset.roe); if (!p) return; const r = livePnl(p).roe; e.textContent = `${signed(r, 1)}%`; e.className = `croe ${r >= 0 ? 'up' : 'down'}`; });
       }
-      else if (what === 'log') { renderTools(); }
+      else if (what === 'log') { renderTools(); drawChart(); }
       else if (what === 'bars') { renderPxHead(); drawChart(); }
       else if (what === 'account' || what === 'run' || what === 'mode') {
         const focused = document.activeElement && document.activeElement.id === 'slin';

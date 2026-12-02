@@ -22,7 +22,7 @@ export const LINES = {
 
 export function createChart(canvas) {
   const ctx = canvas.getContext('2d');
-  const data = { bars: [], pos: null, show: 90, on: { ma20: true, bb: true, vol: true }, tf: '5' };
+  const data = { bars: [], pos: null, plan: null, show: 90, on: { ma20: true, bb: true, vol: true }, tf: '5' };
 
   function size() {
     const r = canvas.getBoundingClientRect();
@@ -59,7 +59,9 @@ export function createChart(canvas) {
       if (band && Number.isFinite(band.up[off + i])) { hi = Math.max(hi, band.up[off + i]); lo = Math.min(lo, band.lo[off + i]); }
     });
     const p = data.pos;
+    const pl = !p && data.plan ? data.plan : null;
     if (p) for (const v of [p.avg, p.tp, p.sl]) if (v) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
+    if (pl) for (const v of [pl.entry, pl.tp, pl.sl]) if (v) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
     const pad = (hi - lo) * 0.06 || 1;
     hi += pad; lo -= pad;
     const top = 6;
@@ -121,24 +123,33 @@ export function createChart(canvas) {
       ctx.fillRect(Math.round(i * cw + cw * 0.15), t, Math.max(1, Math.round(cw * 0.7)), bh);
     });
 
-    const hline = (v, color, label) => {
+    const drawn = [];
+    const hline = (v, color, label, faint = false) => {
       if (!v || v < lo || v > hi) return;
+      drawn.push(`${label}:${color}:${fmt(v)}`);
       const yy = Math.round(y(v)) + 0.5;
       ctx.strokeStyle = color;
-      ctx.setLineDash([5, 4]);
+      ctx.globalAlpha = faint ? 0.55 : 1;
+      ctx.lineWidth = faint ? 1 : 1.5;
+      ctx.setLineDash(faint ? [3, 5] : [6, 4]);
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w - padR, yy); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = color;
-      ctx.fillRect(w - padR, yy - 8, padR, 16);
-      ctx.fillStyle = '#111';
-      ctx.fillText(label, w - padR + 3, yy + 3);
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 1;
+      tags.push({ y: yy, color, text: label, faint });
     };
+    const tags = [];
     if (p) {
-      hline(p.avg, css('--accent'), '평단');
-      hline(p.tp, css('--up'), '익절');
-      hline(p.sl, css('--down'), '손절');
       hline(p.liq, '#ff4d9d', '청산');
+      hline(p.sl, '#ff4d5e', '손절');
+      hline(p.tp, '#2fe07a', '목표');
+      hline(p.avg, '#ffffff', '평단');
+    } else if (pl) {
+      hline(pl.sl, '#ff4d5e', '손절', true);
+      hline(pl.tp, '#2fe07a', '목표', true);
+      hline(pl.entry, '#ffffff', '진입', true);
     }
+    canvas.dataset.lines = drawn.join('|');
     const lastB = bars[bars.length - 1];
     const ly = Math.round(y(lastB.c)) + 0.5;
     const lc = lastB.c >= lastB.o ? up : down;
@@ -146,10 +157,22 @@ export function createChart(canvas) {
     ctx.setLineDash([2, 3]);
     ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(w - padR, ly); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = lc;
-    ctx.fillRect(w - padR, ly - 8, padR, 16);
-    ctx.fillStyle = '#fff';
-    ctx.fillText(fmt(lastB.c), w - padR + 3, ly + 3);
+    // 오른쪽 가격표: 현재가 + 선 이름표 — 겹치면 위아래로 밀어서 다 보이게
+    tags.push({ y: ly, color: lc, text: fmt(lastB.c), now: true });
+    tags.sort((a, b) => a.y - b.y);
+    const minY = 8;
+    const maxY = mainH - volH - 8;
+    for (let i = 0; i < tags.length; i += 1) { tags[i].ty = Math.max(minY, tags[i].y); if (i && tags[i].ty < tags[i - 1].ty + 16) tags[i].ty = tags[i - 1].ty + 16; }
+    for (let i = tags.length - 1; i >= 0; i -= 1) { if (tags[i].ty > maxY) tags[i].ty = maxY; if (i < tags.length - 1 && tags[i].ty > tags[i + 1].ty - 16) tags[i].ty = tags[i + 1].ty - 16; }
+    tags.forEach((g) => {
+      ctx.globalAlpha = g.faint ? 0.75 : 1;
+      if (Math.abs(g.ty - g.y) > 1) { ctx.strokeStyle = g.color; ctx.beginPath(); ctx.moveTo(w - padR - 6, g.y); ctx.lineTo(w - padR, g.ty); ctx.stroke(); }
+      ctx.fillStyle = g.color;
+      ctx.fillRect(w - padR, g.ty - 8, padR, 16);
+      ctx.fillStyle = g.now ? '#fff' : '#111';
+      ctx.fillText(g.text, w - padR + 3, g.ty + 3);
+      ctx.globalAlpha = 1;
+    });
 
     if (on.rsi) {
       const r = rsi(closes, 14);
@@ -199,6 +222,7 @@ export function createChart(canvas) {
       data.pos = pos || null;
       if (opts.on) data.on = opts.on;
       if (opts.tf) data.tf = opts.tf;
+      data.plan = opts.plan || null;
       draw();
     },
     draw,
