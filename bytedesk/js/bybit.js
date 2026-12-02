@@ -90,6 +90,14 @@ export function createMarket(envKey) {
       // 최신이 앞 → 오래된 순으로 뒤집기
       return r.list.map((k) => ({ t: Number(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).reverse();
     },
+    async openInterest(symbol) {
+      const r = await publicGet(base, '/v5/market/open-interest', { category: 'linear', symbol, intervalTime: '1h', limit: '25' });
+      return r.list.map((x) => ({ t: +x.timestamp, oi: +x.openInterest })).reverse();
+    },
+    async accountRatio(symbol) {
+      const r = await publicGet(base, '/v5/market/account-ratio', { category: 'linear', symbol, period: '1h', limit: '24' });
+      return r.list.map((x) => ({ t: +x.timestamp, buy: +x.buyRatio, sell: +x.sellRatio })).reverse();
+    },
     async ticker(symbol) {
       const r = await publicGet(base, '/v5/market/tickers', { category: 'linear', symbol });
       return r.list[0];

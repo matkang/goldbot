@@ -1,22 +1,22 @@
 // 사무실 탭 화면: 픽셀 사무실 + 회의(분석) 재생 + 판정 카드 + 회의 콘솔 + 신호 결과 + 시세 띠
 import { S, log, posOf, unit } from './state.js';
-import { createOffice, STAFF } from './office.js';
+import { createOffice, STAFF, TEAMS, portrait } from './office.js';
 import { meeting } from './analysis.js';
 import { COINS, short, staffLines } from './strategy.js';
 import { fmtPrice } from './chart.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const byId = Object.fromEntries(STAFF.map((s) => [s.id, s]));
-const TAGC = { LONG: 'long', SHORT: 'short', NEUTRAL: 'neu', HOLD: 'neu', RISKY: 'risky', SAFE: 'safe', APPROVE: 'ok' };
+const TAGC = { LONG: 'long', SHORT: 'short', NEUTRAL: 'neu', HOLD: 'neu', RISKY: 'risky', SAFE: 'safe', APPROVE: 'ok', BULL: 'long', BEAR: 'short', OK: 'safe', WARN: 'risky' };
 
-export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
+export function createOfficeView(root, { getSym, setSym, meetingData, history }) {
   root.innerHTML = `
     <div class="ofc-top">
       <div class="coin-row px-coins"></div>
-      <button type="button" class="pbtn go" id="meet-btn">🔍 회의 시작</button>
+      <div class="ofc-btns"><button type="button" class="pbtn ghost" id="guide-btn">📄 가이드</button><button type="button" class="pbtn go" id="meet-btn">🔍 회의 시작</button></div>
     </div>
     <div id="office-root"></div>
-    <section class="pcard verdict" id="verdict" hidden></section>
+    <section class="vboard" id="verdict"></section>
     <section class="pcard console">
       <div class="pc-h"><b>◆ 회의 콘솔 ◆</b>
         <span class="ptabs"><button type="button" class="on" data-f="all">전체</button><button type="button" data-f="talk">발언</button><button type="button" data-f="log">기록</button></span></div>
@@ -93,16 +93,60 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
 
   function renderVerdict(m) {
     const el = root.querySelector('#verdict');
-    if (!m) { el.hidden = true; return; }
-    el.hidden = false;
-    const p = m.plan;
-    el.className = `pcard verdict v-${m.final}`;
-    el.innerHTML = `<div class="v-head"><span class="v-side">${m.final === 'flat' ? '관망' : m.final.toUpperCase()}</span>
-      <span class="v-sum"></span><small class="dim"></small></div>
-      <div class="v-grid"><div><small>진입</small>${p ? fmtPrice(p.entry) : '—'}</div><div class="sl"><small>손절</small>${p ? fmtPrice(p.sl) : '—'}</div><div class="tp"><small>목표</small>${p ? fmtPrice(p.tp) : '—'}</div></div>`;
-    el.querySelector('.v-sum').textContent = `${short(m.sym)} · ${m.summary}`;
-    el.querySelector('small.dim').textContent = `확신도 ${m.conf}% · ${new Date(m.at + 300000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })} 기준`;
+    const side = m ? m.final : null;
+    const p = m && m.plan;
+    const pc = (v) => (p ? `${((v / p.entry - 1) * 100) >= 0 ? '+' : ''}${((v / p.entry - 1) * 100).toFixed(2)}%` : '');
+    el.innerHTML = `
+      <div class="vb-top"><canvas class="pix" data-p="chief"></canvas>
+        <div><b class="vb-who">캡틴 · 최종 판정</b><p class="vb-say"></p></div></div>
+      <div class="vb-row v-${side || 'none'}">
+        <div class="vb-side"><b>${side ? (side === 'flat' ? '관망' : side.toUpperCase()) : '대기'}</b>${m && m.conf ? `<small>확신 ${m.conf}%</small>` : ''}</div>
+        <div class="vb-cell"><small>진입</small><b>${p ? fmtPrice(p.entry) : '—'}</b></div>
+        <div class="vb-cell sl"><small>손절 <i>${p ? pc(p.sl) : ''}</i></small><b>${p ? fmtPrice(p.sl) : '—'}</b></div>
+        <div class="vb-cell tp"><small>목표 <i>${p ? pc(p.tp) : ''}</i></small><b>${p ? fmtPrice(p.tp) : '—'}</b></div>
+      </div>`;
+    el.querySelector('.vb-say').textContent = m ? `${m.summary}` : `${short(getSym())} 회의 전이에요. 회의 시작을 누르면 13명이 차례로 판단해요.`;
+    portrait(el.querySelector('canvas'), 'chief');
   }
+
+  // 가이드(팀 소개)
+  const GUIDE = [
+    { title: '바이트데스크 사무실', body: '로봇이 아닌 13명의 픽셀 직원이 실제 바이비트 시세를 보고 회의를 해요. 회의 시작을 누르면 분석실 → 리서치룸 토론 → 스캘핑 데스크 → 리스크 위원회 → 트레이딩 룸 순서로 말하고, 마지막에 판정 도장을 찍어요.' },
+    ...TEAMS.map((t) => ({ title: t.name, team: t.id })),
+    { title: '판정 보드', board: true, body: '방향(LONG / SHORT / 관망)·확신도·진입·손절·목표와 한 줄 요약이 사무실 아래 판정 칸에 나와요. 퍼센트는 진입가 대비예요.' },
+    { title: '모의 투자와 오토 모드', body: '위쪽 모의/실전 스위치로 바꿔요. 모의는 키 없이 실제 시세로 연습해요. 오토 모드 설정에서 진입 신호를 "사무실 회의 판정"으로 고르면 5분봉마다 회의를 열어 승인된 판정대로 진입해요. 이 앱은 투자 조언이 아니에요.' },
+  ];
+  let gi = 0;
+  const modal = document.createElement('div');
+  modal.className = 'gmodal';
+  modal.hidden = true;
+  root.appendChild(modal);
+  function renderGuide() {
+    const g = GUIDE[gi];
+    const members = g.team ? STAFF.filter((s) => s.team === g.team) : [];
+    modal.innerHTML = `<div class="gcard"><small class="gnum">${gi + 1} / ${GUIDE.length}</small><h3></h3>
+      ${g.body ? '<p class="gbody"></p>' : ''}
+      ${g.board ? '<div class="vb-row v-short mini"><div class="vb-side"><b>SHORT</b><small>확신 65%</small></div><div class="vb-cell"><small>진입</small><b>60,120</b></div><div class="vb-cell sl"><small>손절 <i>+0.55%</i></small><b>60,451</b></div><div class="vb-cell tp"><small>목표 <i>-0.55%</i></small><b>59,789</b></div></div><p class="dim small">판정 칸 예시</p>' : ''}
+      ${members.map((s) => `<div class="gm"><canvas class="pix" data-p="${s.id}"></canvas><div><b>${s.name} · ${s.role}</b><p>${s.desc}</p></div></div>`).join('')}
+      <div class="gbtns"><button type="button" class="pbtn ghost" data-g="skip">닫기</button><span></span>
+      <button type="button" class="pbtn ghost" data-g="prev" ${gi === 0 ? 'disabled' : ''}>이전</button>
+      <button type="button" class="pbtn ok" data-g="next">${gi === GUIDE.length - 1 ? '시작하기' : '다음 ▶'}</button></div></div>`;
+    modal.querySelector('h3').textContent = g.title;
+    if (g.body) modal.querySelector('.gbody').textContent = g.body;
+    modal.querySelectorAll('canvas[data-p]').forEach((c) => portrait(c, c.dataset.p));
+  }
+  modal.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-g]');
+    if (!b) return;
+    if (b.dataset.g === 'prev') gi = Math.max(0, gi - 1);
+    else if (b.dataset.g === 'next' && gi < GUIDE.length - 1) gi += 1;
+    else { modal.hidden = true; try { localStorage.setItem('guideSeen', '1'); } catch { /* 무시 */ } return; }
+    renderGuide();
+  });
+  root.querySelector('#guide-btn').addEventListener('click', () => { gi = 0; renderGuide(); modal.hidden = false; });
+  let seen = false;
+  try { seen = localStorage.getItem('guideSeen') === '1'; } catch { seen = true; }
+  if (!seen) { gi = 0; renderGuide(); modal.hidden = false; }
 
   let resAt = 0;
   async function renderResults() {
@@ -148,7 +192,7 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
       board: { text: `${short(sym)} ${t.last ? fmtPrice(t.last) : '…'} ${t.pct !== undefined ? `${t.pct >= 0 ? '▲' : '▼'}${Math.abs(t.pct).toFixed(2)}%` : ''}`, up: (t.pct || 0) >= 0 },
       running: S.run && S.run.on,
       live: { text: running ? '회의 진행 중' : S.run && S.run.on ? `오토 ${S.run.count}/${S.run.maxTrades}회` : '분석 대기', on: running || (S.run && S.run.on) },
-      mood: a ? { chart: a.rsi < 35 ? 1 : a.rsi > 65 ? -1 : 0, trend: a.trend === 'up' ? 1 : -1, volume: 0, aggr: 1, safe: a.weather.tier === 'storm' ? -1 : 0, chief: p ? (p.upl >= 0 ? 1 : -1) : 0 } : null,
+      mood: a ? { tech: a.rsi < 35 ? 1 : a.rsi > 65 ? -1 : 0, bull: 1, bear: -1, scalp: a.trend === 'up' ? 1 : -1, aggr: 1, safe: a.weather.tier === 'storm' ? -1 : 0, chief: p ? (p.upl >= 0 ? 1 : -1) : 0 } : null,
     });
     renderTape();
   }
@@ -161,9 +205,9 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
     const L = staffLines(sym, S.analysis[sym]);
     const p = posOf(sym);
     const pool = [
-      ['chart', L.chart], ['trend', L.trend], ['safe', L.risk],
+      ['tech', L.chart], ['scalp', L.trend], ['safe', L.risk],
       ['chief', p ? `${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 보유 중 · ${p.upl >= 0 ? '+' : ''}${p.upl.toFixed(2)} ${unit()}` : (S.run && S.run.on ? '오토 모드로 신호 감시 중' : '회의 시작을 누르면 판정할게요')],
-      ['boss', lastMeeting[sym] ? `마지막 판정: ${lastMeeting[sym].summary}` : '오늘도 시장을 지켜보는 중이다냥…'],
+      ['pm', lastMeeting[sym] ? `마지막 판정: ${lastMeeting[sym].summary}` : '오늘도 시장을 지켜보는 중이다냥…'],
     ];
     if (L.signal) pool.unshift(['chief', L.signal]);
     const [id, text] = pool[idleIdx % pool.length];
@@ -180,8 +224,7 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
     updateLive();
     let m = null;
     try {
-      const [b15, b60] = await Promise.all([tfBars(sym, '15'), tfBars(sym, '60')]);
-      m = meeting(sym, { b5: S.bars[sym], b15, b60 }, S.settings.auto);
+      m = meeting(sym, await meetingData(sym), S.settings.auto);
     } catch { m = null; }
     if (!m) {
       office.say('chief', '데이터가 아직 부족해요. 잠시 뒤 다시!', 4000);
@@ -195,7 +238,7 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
     const ids = m.steps.map((s) => s.id);
     office.setFocus(ids);
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    const gap = silent ? 0 : 1700;
+    const gap = silent ? 0 : 1500;
     for (let i = 0; i < m.steps.length; i += 1) {
       const st = m.steps[i];
       office.setFocus([st.id]);
@@ -211,7 +254,7 @@ export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
     }
     office.setSpeaking(null);
     office.setFocus(null);
-    office.say('boss', `최종 판정: ${m.final === 'flat' ? '관망' : m.final.toUpperCase()}`, 6000);
+    office.say('chief', `최종 판정: ${m.final === 'flat' ? '관망' : m.final.toUpperCase()}`, 6000);
     if (!silent) office.showStamp(m.final);
     lastMeeting[sym] = m;
     renderVerdict(m);

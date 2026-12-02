@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -138,6 +138,11 @@ function onTicker(sym, d, type) {
   if (d.lastPrice) t.last = +d.lastPrice;
   if (d.markPrice) t.mark = +d.markPrice;
   if (d.price24hPcnt) t.pct = +d.price24hPcnt * 100;
+  if (d.fundingRate) t.funding = +d.fundingRate;
+  if (d.turnover24h) t.turnover = +d.turnover24h;
+  if (d.highPrice24h) t.high24 = +d.highPrice24h;
+  if (d.lowPrice24h) t.low24 = +d.lowPrice24h;
+  if (d.openInterestValue) t.oiValue = +d.openInterestValue;
   S.tickers[sym] = t;
   if (S.mode === 'paper' && t.last) paper.onPrice(sym, t.last);
   if (type === 'snapshot' || sym === ui.sym) emitThrottled();
@@ -269,9 +274,31 @@ async function tfBars(sym, tf) {
   return closed;
 }
 
+// 회의에 쓰는 추가 공개 데이터(1분 캐시). 실패해도 회의는 진행(그 항목만 '데이터 없음').
+const extraCache = {};
+async function cached(k, fn, ms = 60e3) {
+  const c = extraCache[k];
+  if (c && Date.now() - c.at < ms) return c.v;
+  try { const v = await fn(); extraCache[k] = { at: Date.now(), v }; return v; } catch { return c ? c.v : null; }
+}
+async function fearGreed() {
+  return cached('fng', async () => {
+    const r = await fetch('https://api.alternative.me/fng/?limit=1', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    const j = await r.json();
+    return { value: +j.data[0].value, label: j.data[0].value_classification };
+  }, 30 * 60e3);
+}
+async function meetingData(sym) {
+  const [b15, b60, oi, ratio, fng] = await Promise.all([
+    tfBars(sym, '15'), tfBars(sym, '60'),
+    cached(`oi:${sym}`, () => S.market.openInterest(sym)),
+    cached(`ls:${sym}`, () => S.market.accountRatio(sym)),
+    fearGreed(),
+  ]);
+  return { b5: S.bars[sym], b15, b60, oi, ratio, fng, ticker: S.tickers[sym] || {} };
+}
 async function meetingFor(sym) {
-  const [b15, b60] = await Promise.all([tfBars(sym, '15'), tfBars(sym, '60')]);
-  return meeting(sym, { b5: S.bars[sym], b15, b60 }, S.settings.auto);
+  return meeting(sym, await meetingData(sym), S.settings.auto);
 }
 
 function renderOffice() {
@@ -279,7 +306,7 @@ function renderOffice() {
     officeView = createOfficeView($('#panel-office'), {
       getSym: () => ui.sym,
       setSym: (x) => { ui.sym = x; store.lsSet('sym', x); },
-      tfBars,
+      meetingData,
       history: async () => ({ ...(await tradeHistory(100)), stats: tradeStats }),
     });
   }
