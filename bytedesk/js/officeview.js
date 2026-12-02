@@ -1,7 +1,7 @@
 // 사무실 탭 화면: 픽셀 사무실 + 회의(분석) 재생 + 판정 카드 + 회의 콘솔 + 신호 결과 + 시세 띠
-import { S, log, posOf } from './state.js';
+import { S, log, posOf, unit } from './state.js';
 import { createOffice, STAFF } from './office.js';
-import { meeting, signalResults } from './analysis.js';
+import { meeting } from './analysis.js';
 import { COINS, short, staffLines } from './strategy.js';
 import { fmtPrice } from './chart.js';
 
@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const byId = Object.fromEntries(STAFF.map((s) => [s.id, s]));
 const TAGC = { LONG: 'long', SHORT: 'short', NEUTRAL: 'neu', HOLD: 'neu', RISKY: 'risky', SAFE: 'safe', APPROVE: 'ok' };
 
-export function createOfficeView(root, { getSym, setSym, tfBars }) {
+export function createOfficeView(root, { getSym, setSym, tfBars, history }) {
   root.innerHTML = `
     <div class="ofc-top">
       <div class="coin-row px-coins"></div>
@@ -24,8 +24,8 @@ export function createOfficeView(root, { getSym, setSym, tfBars }) {
       <div class="con-list" id="con"></div>
     </section>
     <section class="pcard results">
-      <div class="pc-h"><b>◆ 신호 결과 ◆</b><span class="pill" id="res-n"></span></div>
-      <p class="dim small">진입 규칙 신호가 났던 곳에서 실제로 어떻게 끝났는지예요(최근 5분봉 기준, 손실 포함).</p>
+      <div class="pc-h"><b>◆ 내 거래 결과 ◆</b><span class="pill" id="res-n"></span></div>
+      <div class="stat4" id="stats"></div>
       <div id="res"></div>
     </section>
     <div class="tape"><div class="tape-in" id="tape"></div></div>`;
@@ -104,20 +104,28 @@ export function createOfficeView(root, { getSym, setSym, tfBars }) {
     el.querySelector('small.dim').textContent = `확신도 ${m.conf}% · ${new Date(m.at + 300000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })} 기준`;
   }
 
-  function renderResults() {
-    const sym = getSym();
-    const list = signalResults(sym, S.bars[sym], S.settings.auto, 12);
+  let resAt = 0;
+  async function renderResults() {
+    resAt = Date.now();
     const box = root.querySelector('#res');
-    const win = list.filter((x) => x.kind === 'tp').length;
-    root.querySelector('#res-n').textContent = list.length ? `${list.length}건 · 익절 ${win}` : '';
-    if (!list.length) { box.innerHTML = '<p class="dim small">최근 봉에서 신호가 없었어요.</p>'; return; }
-    box.innerHTML = list.map((r) => {
+    const statsEl = root.querySelector('#stats');
+    const paperMode = S.mode === 'paper';
+    root.querySelector('#res-n').textContent = paperMode ? '모의' : '실전';
+    let data;
+    try { data = await history(); } catch { box.innerHTML = '<p class="dim small">거래 내역을 못 불러왔어요.</p>'; return; }
+    const { list, base, stats } = data;
+    const st = stats(list, base);
+    const u = unit();
+    statsEl.innerHTML = `<div><small>거래 횟수</small><b>${st.n}회</b></div>
+      <div><small>승률</small><b>${st.n ? `${st.rate.toFixed(0)}%` : '-'}</b><em>${st.wins}승 ${st.losses}패</em></div>
+      <div><small>누적 손익</small><b class="${st.pnl >= 0 ? 'up' : 'down'}">${st.pnl >= 0 ? '+' : ''}${st.pnl.toFixed(2)}</b><em>${u}</em></div>
+      <div><small>수익률</small><b class="${st.ret >= 0 ? 'up' : 'down'}">${st.ret >= 0 ? '+' : ''}${st.ret.toFixed(2)}%</b><em>${paperMode ? '시작 금액 대비' : '기록 시작 대비'}</em></div>`;
+    if (!list.length) { box.innerHTML = `<p class="dim small">아직 끝난 거래가 없어요. ${paperMode ? '모의 투자로' : '실전에서'} 거래가 끝나면 여기에 쌓여요.</p>`; return; }
+    box.innerHTML = list.slice(0, 15).map((r) => {
       const d = new Date(r.at);
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      const label = r.kind === 'tp' ? '익절' : r.kind === 'sl' ? '손절' : r.kind === 'open' ? '진행 중' : '시간 종료';
-      const cls = r.roe >= 0 ? 'up' : 'down';
-      return `<div class="res-row"><span class="dim">${tm}</span><b class="${r.side === 'long' ? 'up' : 'down'}">${short(r.sym)} ${r.side === 'long' ? '롱' : '숏'}</b><span class="${cls}">${label} ${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(0)}%</span></div>`;
-    }).join('') + `<p class="dim small">% = 증거금 기준(배율 ${S.settings.auto.lev}배) · 수수료 제외 · 손절은 익절 거리의 2배로 가정</p>`;
+      return `<div class="res-row"><span class="dim">${tm}</span><b class="${r.side === 'long' ? 'up' : 'down'}">${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'} ${r.lev}배${r.reason ? ` <i class="dim">${esc(r.reason)}</i>` : ''}</b><span class="${r.pnl >= 0 ? 'up' : 'down'}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}% · ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(2)}</span></div>`;
+    }).join('') + `<p class="dim small">% = 증거금 대비 · 금액 단위 ${u} · 수수료 포함</p>`;
   }
 
   function renderTape() {
@@ -154,7 +162,7 @@ export function createOfficeView(root, { getSym, setSym, tfBars }) {
     const p = posOf(sym);
     const pool = [
       ['chart', L.chart], ['trend', L.trend], ['safe', L.risk],
-      ['chief', p ? `${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 보유 중 · ${p.upl >= 0 ? '+' : ''}${p.upl.toFixed(2)} USDT` : (S.run && S.run.on ? '오토 모드로 신호 감시 중' : '회의 시작을 누르면 판정할게요')],
+      ['chief', p ? `${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 보유 중 · ${p.upl >= 0 ? '+' : ''}${p.upl.toFixed(2)} ${unit()}` : (S.run && S.run.on ? '오토 모드로 신호 감시 중' : '회의 시작을 누르면 판정할게요')],
       ['boss', lastMeeting[sym] ? `마지막 판정: ${lastMeeting[sym].summary}` : '오늘도 시장을 지켜보는 중이다냥…'],
     ];
     if (L.signal) pool.unshift(['chief', L.signal]);
@@ -227,9 +235,10 @@ export function createOfficeView(root, { getSym, setSym, tfBars }) {
     render,
     update(what) {
       if (what === 'ticker' || what === 'account' || what === 'run') updateLive();
-      if (what === 'bars') { updateLive(); renderResults(); }
-      if (what === 'log') renderConsole();
-      if (what === 'account') renderCoins();
+      if (what === 'bars') updateLive();
+      if (what === 'log') { renderConsole(); if (S.logs[0] && ['close', 'sl', 'err'].includes(S.logs[0].kind)) renderResults(); }
+      if (what === 'account') { renderCoins(); if (Date.now() - resAt > 30000) renderResults(); }
+      if (what === 'mode') { renderCoins(); renderResults(); updateLive(); }
     },
     runMeeting,
     lastMeeting: (sym) => lastMeeting[sym],

@@ -1,5 +1,5 @@
 // 수동 주문 — 트레이딩 탭 버튼들
-import { S, log, posOf } from './state.js';
+import { S, log, posOf, unit } from './state.js';
 import { roundStep, floorStep } from './bybit.js';
 import { entryPlan, tpPrice, short } from './strategy.js';
 
@@ -22,12 +22,12 @@ export async function openManual({ sym, side, pct, lev, tpPct }) {
   const px = lastPx(sym);
   const w = await S.client.wallet();
   const plan = entryPlan({ available: w.available, price: px, lev, pct, inst });
-  if (plan.tooSmall) throw new Error(`잔고가 적어요 — 최소 ${plan.minQty} 개(약 ${(plan.minQty * px / lev).toFixed(2)} USDT 증거금) 필요`);
+  if (plan.tooSmall) throw new Error(`잔고가 적어요 — 최소 ${plan.minQty} 개(약 ${(plan.minQty * px / lev).toFixed(2)} ${unit()} 증거금) 필요`);
   if (posOf(sym) && posOf(sym).side !== side) throw new Error('반대 방향 포지션이 있어요 — 먼저 닫아주세요');
   await S.client.setLeverage(sym, lev);
   const tp = tpPct ? roundStep(tpPrice(px, side, lev, tpPct), inst.tick) : undefined;
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp });
-  log('open', sym, `[수동] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} USDT${tp ? ` · 익절 ${tp}` : ''}`);
+  log('open', sym, `[수동] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}`);
 }
 
 export async function addManual({ sym, pct, keepTpPct }) {
@@ -39,7 +39,7 @@ export async function addManual({ sym, pct, keepTpPct }) {
   const plan = entryPlan({ available: w.available * 0.95, price: lastPx(sym), lev: p.lev, pct, inst });
   if (plan.tooSmall) throw new Error('추가할 잔고가 부족해요');
   await S.client.marketOrder({ symbol: sym, side: p.side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step) });
-  log('add', sym, `[수동] ${short(sym)} 추가 진입 · 증거금 ${plan.margin.toFixed(2)} USDT`);
+  log('add', sym, `[수동] ${short(sym)} 추가 진입 · 증거금 ${plan.margin.toFixed(2)} ${unit()}`);
   return keepTpPct;
 }
 

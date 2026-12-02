@@ -8,7 +8,8 @@ export const S = {
   key: null,          // 연결된 키 { apiKey, env, hmac, perms }
   client: null,       // 서명 클라이언트
   market: null,       // 공개 시세
-  env: 'demo',        // 키 없을 때 시세 볼 환경
+  env: 'live',        // 시세는 항상 바이비트 실전 시세
+  mode: 'paper',      // 'paper' = 모의 투자(키 필요 없음), 'live' = 실전(바이비트 키)
   bars: {},           // sym → 닫힌 5분봉[]
   live: {},           // sym → 진행 중인 봉
   tickers: {},        // sym → { last, mark, pct }
@@ -42,3 +43,7 @@ export async function log(kind, sym, text) {
 }
 
 export const posOf = (sym) => S.positions.find((p) => p.symbol === sym) || null;
+
+// 금액 단위 — 모의 투자 돈에는 (모의)
+export const unit = () => (S.mode === 'paper' ? 'USDT(모의)' : 'USDT');
+export const modeName = () => (S.mode === 'paper' ? '모의 투자' : '실전');

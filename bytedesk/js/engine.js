@@ -1,6 +1,6 @@
 // 오토 모드 — 이 앱 화면이 켜져 있는 동안 5분봉이 닫힐 때마다 판단한다.
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
-import { S, emit, log, saveRun, posOf } from './state.js';
+import { S, emit, log, saveRun, posOf, unit } from './state.js';
 import { explain, roundStep } from './bybit.js';
 import { analyze, entryPlan, tpPrice, autoSlPrice, dcaDue, short } from './strategy.js';
 
@@ -67,6 +67,7 @@ export async function start(opts) {
 }
 
 async function resume() {
+  if (!S.client || (S.run.env && S.run.env !== S.client.env)) { await stop('모의/실전이 바뀌어 멈춤'); return; }
   if (!(await grabLock())) return;
   if (Date.now() > S.run.until) { await stop('시간 끝'); return; }
   await keepAwake();
@@ -113,7 +114,7 @@ async function finish(sym) {
   try {
     const list = await S.client.closedPnl(10);
     const c = list.find((x) => x.symbol === sym && x.at >= t.openedAt);
-    if (c) pnlTxt = ` · 손익 ${c.pnl >= 0 ? '+' : ''}${c.pnl.toFixed(2)} USDT`;
+    if (c) pnlTxt = ` · 손익 ${c.pnl >= 0 ? '+' : ''}${c.pnl.toFixed(2)} ${unit()}`;
   } catch { /* 무시 */ }
   log('close', sym, `${short(sym)} ${t.side === 'long' ? '롱' : '숏'} 종료 (${t.stage}차까지)${pnlTxt} — ${S.run.count}/${S.run.maxTrades}회`);
 }
@@ -176,7 +177,7 @@ async function open(sym, side, an, px) {
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, linkId: `bd-${Date.now()}` });
   S.run.trades[sym] = { side, stage: 1, openedAt: Date.now() - 2000, lev };
   await saveRun();
-  log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} USDT · 익절 ${tp}`);
+  log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}`);
   await refreshFn();
   const p = posOf(sym);
   if (p && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst);
@@ -194,7 +195,7 @@ async function manage(sym, pos, t, an, cfg) {
     } else {
       await S.client.marketOrder({ symbol: sym, side: pos.side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step) });
       t.stage = due.stage;
-      log('add', sym, `${short(sym)} ${due.stage}차 추가 진입 — ${due.why} · 증거금 ${plan.margin.toFixed(2)} USDT`);
+      log('add', sym, `${short(sym)} ${due.stage}차 추가 진입 — ${due.why} · 증거금 ${plan.margin.toFixed(2)} ${unit()}`);
     }
     t.lastAddAt = Date.now();
     await saveRun();

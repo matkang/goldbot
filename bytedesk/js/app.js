@@ -1,14 +1,15 @@
-import { S, on, emit, loadSaved, saveSettings, log, posOf } from './state.js';
+import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName } from './state.js';
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
+import * as paper from './paper.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -138,6 +139,7 @@ function onTicker(sym, d, type) {
   if (d.markPrice) t.mark = +d.markPrice;
   if (d.price24hPcnt) t.pct = +d.price24hPcnt * 100;
   S.tickers[sym] = t;
+  if (S.mode === 'paper' && t.last) paper.onPrice(sym, t.last);
   if (type === 'snapshot' || sym === ui.sym) emitThrottled();
 }
 let tickPending = false;
@@ -149,13 +151,13 @@ function emitThrottled() {
 
 function startStreams() {
   pub && pub.close();
-  pub = bybit.createPublicStream(S.key ? S.key.env : S.env, {
+  pub = bybit.createPublicStream('live', {
     onKline, onTicker, onState: (st) => { S.wsPub = st; renderStrip(); },
   });
   pub.watch(COINS);
   priv && priv.close();
   priv = null;
-  if (S.key) {
+  if (S.mode === 'live' && S.key) {
     priv = bybit.createPrivateStream(S.key, {
       onEvent: privEvent,
       onState: (st) => { S.wsPriv = st; renderStrip(); if (st === 'auth_fail') toast('바이비트 실시간 로그인 실패 — 키를 확인하세요', true); },
@@ -165,18 +167,61 @@ function startStreams() {
 
 async function setKey(key) {
   S.key = key;
-  S.client = key ? bybit.createClient(key) : null;
-  if (key) S.env = key.env;
-  S.market = bybit.createMarket(key ? key.env : S.env);
+  if (!key && S.mode === 'live') S.mode = 'paper';
+  await applyMode();
+}
+
+// 모의 투자 ↔ 실전 전환
+async function applyMode() {
+  S.client = S.mode === 'paper' ? paper.createPaperClient() : (S.key ? bybit.createClient(S.key) : null);
+  if (!S.market) S.market = bybit.createMarket('live');
   S.positions = [];
   S.wallet = null;
-  await Promise.all(COINS.map(loadBars));
+  S.err = null;
+  if (!Object.keys(S.bars).length) await Promise.all(COINS.map(loadBars));
   startStreams();
   await refresh();
+  emit('mode');
+}
+
+async function setMode(mode) {
+  if (mode === S.mode) return;
+  if (S.run && S.run.on) { toast('오토 모드를 먼저 멈춰주세요', true); return; }
+  if (mode === 'live' && !S.key) { toast('실전은 바이비트 API 키를 먼저 연결해야 해요'); go('keys'); return; }
+  S.mode = mode;
+  store.lsSet('tradeMode', mode);
+  await applyMode();
+  toast(mode === 'paper' ? '모의 투자로 바꿨어요' : '실전으로 바꿨어요 — 실제 돈으로 주문돼요');
+  route();
+}
+
+const lastPrice = (sym) => {
+  const t = S.tickers[sym];
+  if (t && t.last) return t.last;
+  const b = S.bars[sym];
+  return b && b.length ? b[b.length - 1].c : 0;
+};
+
+// 거래 내역(모의 또는 실전) — 사무실 '내 거래 결과'와 기록 화면이 같이 씀
+async function tradeHistory(limit = 50) {
+  if (!S.client) return { list: [], base: 0 };
+  const raw = await S.client.closedPnl(limit);
+  const list = raw.map((x) => ({ ...x, roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
+  const total = list.reduce((a, x) => a + x.pnl, 0);
+  // 수익률 기준: 모의 = 시작 금액, 실전 = 지금 자산에서 이 기록들의 손익을 뺀 값
+  const base = S.mode === 'paper' ? paper.state().start : Math.max(1, (S.wallet ? S.wallet.equity : 0) - total);
+  return { list, base };
+}
+
+function tradeStats(list, base) {
+  const n = list.length;
+  const wins = list.filter((x) => x.pnl > 0).length;
+  const pnl = list.reduce((a, x) => a + x.pnl, 0);
+  return { n, wins, losses: n - wins, rate: n ? (wins / n) * 100 : 0, pnl, ret: base ? (pnl / base) * 100 : 0 };
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────
-const SCREENS = ['settings', 'keys', 'auto', 'history', 'install'];
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper'];
 function route() {
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
@@ -195,16 +240,20 @@ function go(h) { if (location.hash === `#${h}`) route(); else location.hash = h;
 // ── 상단 띠 ───────────────────────────────────────────────────
 function renderStrip() {
   const s = $('#strip');
-  const envName = bybit.ENVS[S.key ? S.key.env : S.env].name;
   const dot = (st) => (st === 'open' ? 'ok' : st === 'connecting' ? 'mid' : 'bad');
-  let bal = '키 연결 안 됨';
-  if (S.key && S.wallet) bal = `자산 ${money(S.wallet.equity)} · 사용 가능 ${money(S.wallet.available)} USDT`;
-  else if (S.key) bal = S.err || '잔고 불러오는 중…';
-  s.innerHTML = `<span class="env env-${esc(S.key ? S.key.env : S.env)}">${esc(envName)}</span>
+  let bal;
+  if (S.wallet) bal = `자산 ${money(S.wallet.equity)} ${unit()}`;
+  else if (S.mode === 'live' && !S.key) bal = '키 연결 안 됨';
+  else bal = S.err || '잔고 불러오는 중…';
+  s.innerHTML = `<span class="mode-sw"><button type="button" data-m="paper" class="${S.mode === 'paper' ? 'on' : ''}">모의</button><button type="button" data-m="live" class="${S.mode === 'live' ? 'on live' : ''}">실전</button></span>
     <span class="bal">${esc(bal)}</span>
-    <span class="dots"><i class="d ${dot(S.wsPub)}" title="시세"></i>${S.key ? `<i class="d ${S.wsPriv === 'open' ? 'ok' : 'bad'}" title="계정"></i>` : ''}</span>`;
+    <span class="dots"><i class="d ${dot(S.wsPub)}" title="시세"></i>${S.mode === 'live' && S.key ? `<i class="d ${S.wsPriv === 'open' ? 'ok' : 'bad'}" title="계정"></i>` : ''}</span>`;
   s.hidden = false;
-  s.onclick = () => { if (!S.key) go('keys'); };
+  s.onclick = (e) => {
+    const b = e.target.closest('[data-m]');
+    if (b) { setMode(b.dataset.m); return; }
+    if (S.mode === 'live' && !S.key) go('keys');
+  };
 }
 
 // ── 사무실 ────────────────────────────────────────────────────
@@ -231,6 +280,7 @@ function renderOffice() {
       getSym: () => ui.sym,
       setSym: (x) => { ui.sym = x; store.lsSet('sym', x); },
       tfBars,
+      history: async () => ({ ...(await tradeHistory(100)), stats: tradeStats }),
     });
   }
   officeView.render();
@@ -247,6 +297,7 @@ function renderTrade() {
   if (!root.dataset.built) {
     root.dataset.built = '1';
     root.innerHTML = `
+      <div id="balcard"></div>
       <div class="coin-row" id="coins"></div>
       <div class="px-head" id="pxhead"></div>
       <div class="chart-tools"><div class="ptabs tf" id="tfs"></div><div class="ind-row" id="inds"></div><div class="src dim" id="chartsrc"></div></div>
@@ -281,6 +332,7 @@ function renderTrade() {
     };
   }
   renderTools();
+  renderBal();
   $('#coins').innerHTML = COINS.map((c) => {
     const p = posOf(c);
     return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i>` : ''}</button>`;
@@ -306,12 +358,24 @@ function renderPxHead() {
     ${a ? `<span class="rsi">RSI ${a.rsi.toFixed(0)}</span>` : ''}`;
 }
 
+function renderBal() {
+  const el = $('#balcard');
+  if (!el) return;
+  if (!S.client) { el.innerHTML = '<div class="balcard"><span class="dim">실전 키가 연결되지 않았어요</span></div>'; return; }
+  const w = S.wallet;
+  const paperMode = S.mode === 'paper';
+  el.innerHTML = `<div class="balcard ${paperMode ? 'paper' : 'live'}">
+    <div class="bc-h"><b>${paperMode ? '모의 투자 잔액' : '실전 잔액'}</b>${paperMode ? '<span class="tag">모의</span>' : '<span class="tag live">실제 돈</span>'}</div>
+    ${w ? `<div class="bc-main">${money(w.equity)} <small>${unit()}</small></div>
+    <div class="bc-sub"><span>사용 가능 ${money(w.available)}</span><span class="${w.upl >= 0 ? 'up' : 'down'}">미실현 ${signed(w.upl)}</span></div>` : `<div class="bc-sub">${esc(S.err || '잔액 불러오는 중…')}</div>`}
+  </div>`;
+}
+
 function renderTools() {
   $('#tfs').innerHTML = [['5', '5m'], ['15', '15m'], ['60', '1H']].map(([v, l]) => `<button type="button" class="${ui.tf === v ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
   const inds = [...Object.entries(LINES).map(([k, v]) => [k, v.name]), ['bb', '볼린저'], ['vol', '거래량'], ['rsi', 'RSI']];
   $('#inds').innerHTML = inds.map(([k, n]) => `<button type="button" class="ind ${ui.ind[k] ? 'on' : ''}" data-ind="${k}">${n}</button>`).join('');
-  const envKey = S.key ? S.key.env : S.env;
-  $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트${envKey === 'testnet' ? ' 테스트넷' : ''} 실시간 시세 · ${{ 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
+  $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트 실시간 시세 · ${{ 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
   const m = officeView && officeView.lastMeeting(ui.sym);
   const vm = $('#verdictmini');
   vm.innerHTML = m ? `<div class="vmini v-${m.final}"><b>${m.final === 'flat' ? '관망' : m.final.toUpperCase()}</b><span>${esc(m.planText || m.summary)}</span></div>` : '';
@@ -349,7 +413,7 @@ function renderPos() {
   const mine = S.run && S.run.trades && S.run.trades[ui.sym];
   el.innerHTML = `<section class="card pos ${p.side}">
     <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">오토 ${mine.stage}차</span>` : '<span class="tag dim">직접</span>'}
-      <span class="pnl ${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)} USDT (${signed(roe, 1)}%)</span></div>
+      <span class="pnl ${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)} ${unit()} (${signed(roe, 1)}%)</span></div>
     <div class="grid4">
       <div><small>수량</small>${p.size}</div><div><small>평단</small>${fmtPrice(p.avg)}</div>
       <div><small>증거금</small>${money(p.im)}</div><div><small>표시가</small>${fmtPrice(p.mark)}</div>
@@ -380,21 +444,21 @@ function renderOrder() {
     <div class="lbl">익절 (증거금 대비 수익률)</div>
     <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
     <div class="preview" id="preview">…</div>
-    <button type="button" class="btn big ${ui.side}" data-act="order">${S.key ? `${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 시장가 주문` : '키 연결하고 주문하기'}</button>
+    <button type="button" class="btn big ${ui.side}" data-act="order">${S.client ? `${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 시장가 주문${S.mode === 'paper' ? ' (모의)' : ''}` : '키 연결하고 주문하기'}</button>
   </section>`;
   updatePreview();
 }
 
 async function updatePreview() {
   const el = $('#preview');
-  if (!el || !S.key || !S.wallet) { if (el) el.textContent = S.key ? '잔고 불러오는 중…' : '바이비트 API 키를 연결하면 주문할 수 있어요'; return; }
+  if (!el || !S.client || !S.wallet) { if (el) el.textContent = S.client ? '잔고 불러오는 중…' : '바이비트 API 키를 연결하면 주문할 수 있어요'; return; }
   try {
     const p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev });
     if (ui.lev > p.inst.maxLev) { ui.lev = p.inst.maxLev; }
     const tp = ui.tp ? tpPrice(p.px, ui.side, Math.min(ui.lev, p.inst.maxLev), ui.tp) : 0;
     el.textContent = p.tooSmall
-      ? `잔고가 적어요 — 최소 수량 ${p.minQty}개 (증거금 약 ${money(p.minQty * p.px / ui.lev)} USDT)`
-      : `증거금 ${money(p.margin)} USDT × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} USDT (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''} · 최대 ${p.inst.maxLev}배`;
+      ? `잔고가 적어요 — 최소 수량 ${p.minQty}개 (증거금 약 ${money(p.minQty * p.px / ui.lev)} ${unit()})`
+      : `증거금 ${money(p.margin)} ${unit()} × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} ${unit()} (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''} · 최대 ${p.inst.maxLev}배`;
   } catch (e) {
     el.textContent = bybit.explain(e);
   }
@@ -450,14 +514,14 @@ async function onTradeClick(e) {
     case 'pct': ui.pct = v; store.lsSet('pct', v); renderOrder(); break;
     case 'tpp': ui.tp = v; store.lsSet('tp', v); renderOrder(); break;
     case 'order': {
-      if (!S.key) { go('keys'); return; }
+      if (!S.client) { go('keys'); return; }
       let p;
       try { p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev }); } catch (err) { toast(bybit.explain(err), true); return; }
       const ok = await confirmSheet(`${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 주문`, [
-        `증거금 ${money(p.margin)} USDT · ${Math.min(ui.lev, p.inst.maxLev)}배`,
-        `포지션 크기 약 ${money(p.notional)} USDT`,
+        `증거금 ${money(p.margin)} ${unit()} · ${Math.min(ui.lev, p.inst.maxLev)}배`,
+        `포지션 크기 약 ${money(p.notional)} ${unit()}`,
         ui.tp ? `익절: 증거금 대비 +${ui.tp}%` : '익절 없음',
-        `${bybit.ENVS[S.key.env].name} 계정에서 시장가로 바로 체결돼요.`,
+        S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요. 지금 시세로 바로 체결돼요.' : '실전 바이비트 계정에서 실제 돈으로 바로 체결돼요.',
       ], '주문하기');
       if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp }), '주문했어요');
       break;
@@ -484,7 +548,7 @@ async function onTradeClick(e) {
     }
     case 'autoset': go('auto'); break;
     case 'autostart': {
-      if (!S.key) { go('keys'); return; }
+      if (!S.client) { go('keys'); return; }
       const a = S.settings.auto;
       const ok = await confirmSheet('오토 모드 켜기', [
         `${a.symbols.map(short).join('·')}에서 지표 신호가 나오면 자동으로 진입·추가 진입·익절해요.`,
@@ -511,7 +575,8 @@ const RENDER = {
   settings() {
     const el = screenBody('settings');
     el.innerHTML = `<nav class="menu">
-      <button type="button" data-go="keys"><b>바이비트 연결</b><span>${S.key ? `${esc(bybit.ENVS[S.key.env].name)} · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
+      <button type="button" data-go="paper"><b>모의 투자</b><span>${S.mode === 'paper' ? '사용 중 · ' : ''}시작 금액·초기화</span></button>
+      <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
@@ -537,7 +602,7 @@ const RENDER = {
     if (S.key) {
       const k = S.key;
       el.innerHTML = `<section class="card">
-        <p><b>${esc(bybit.ENVS[k.env].name)}</b> 계정에 연결됨</p>
+        <p><b>실전 바이비트</b> 계정에 연결됨 ${S.mode === 'live' ? '· 지금 사용 중' : '· 지금은 모의 투자 중'}</p>
         <p class="dim">API 키 ${esc(k.apiKey.slice(0, 4))}••••${esc(k.apiKey.slice(-3))} · 연결 ${new Date(k.at).toLocaleDateString('ko-KR')}</p>
         <p class="dim">권한: ${esc((k.perms && k.perms.contract || []).join(', ') || '-')}</p>
         ${k.perms && k.perms.expires ? `<p class="dim">키 만료: ${esc(new Date(k.perms.expires).toLocaleDateString('ko-KR'))}</p>` : ''}
@@ -556,22 +621,15 @@ const RENDER = {
       return;
     }
     el.innerHTML = `<section class="card">
-      <div class="lbl">어느 계정에 연결할까요?</div>
-      <div class="seg env-seg">
-        <button type="button" data-env="demo" class="on">데모(모의 돈)</button>
-        <button type="button" data-env="live">실전</button>
-        <button type="button" data-env="testnet">테스트넷</button>
-      </div>
-      <p class="dim" id="envnote"></p>
+      <p class="dim">실전 매매용이에요. 모의 투자는 키 없이 위쪽 <b>모의</b> 버튼으로 바로 할 수 있어요.</p>
       <label class="lbl" for="ak">API Key</label><input id="ak" autocomplete="off" autocapitalize="off" spellcheck="false">
       <label class="lbl" for="as">API Secret</label><input id="as" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button type="button" class="btn primary big" data-act="connect">연결하기</button>
+      <button type="button" class="btn primary big" data-act="connect">실전 계정 연결하기</button>
     </section>
     <section class="card guide">
       <div class="card-h"><b>키 만드는 법</b></div>
       <ol>
-        <li>바이비트 앱/웹 → 프로필 → <b>API</b> → <b>새 키 만들기</b> → <b>시스템 생성 API 키</b>.
-          데모로 연결하려면 먼저 <b>데모 트레이딩</b>으로 전환한 뒤 같은 메뉴에서 만드세요.</li>
+        <li>바이비트 앱/웹 → 프로필 → <b>API</b> → <b>새 키 만들기</b> → <b>시스템 생성 API 키</b>.</li>
         <li>사용 방식: <b>API 거래</b>, 권한: <b>읽기·쓰기</b>.</li>
         <li><b>계약(Contract)</b> → 주문·포지션에 체크. <b>통합거래계좌(UTA)</b>도 켜세요.</li>
         <li><b>출금(Withdrawal)</b>·자산 이체 권한은 끄세요. 출금 권한이 켜진 키는 이 앱이 받지 않아요.</li>
@@ -579,34 +637,21 @@ const RENDER = {
         <li>단방향(One-Way) 포지션 모드에서 동작해요.</li>
       </ol>
     </section>`;
-    let env = 'demo';
-    const note = () => {
-      $('#envnote').textContent = {
-        demo: '모의 돈으로 실제 시세에 주문해요. 처음엔 데모로 충분히 돌려보세요.',
-        live: '실제 돈으로 주문해요.',
-        testnet: '테스트넷 전용 계정과 키가 필요해요(시세가 실전과 달라요).',
-      }[env];
-    };
-    note();
     el.onclick = async (e) => {
-      const b = e.target.closest('[data-env]');
-      if (b) {
-        env = b.dataset.env;
-        el.querySelectorAll('[data-env]').forEach((x) => x.classList.toggle('on', x === b));
-        note();
-        return;
-      }
       if (!e.target.closest('[data-act="connect"]')) return;
       if (!(await store.durable())) { toast('이 브라우저는 저장소가 막혀 있어요(사생활 보호 모드?)', true); return; }
       const ak = $('#ak').value;
       const as = $('#as').value;
+      let key = null;
       await guard(async () => {
-        const key = await bybit.connectKey(ak, as, env);
+        key = await bybit.connectKey(ak, as, 'live');
         $('#as').value = '';
-        await setKey(key);
-        log('info', null, `${bybit.ENVS[env].name} 계정 연결`);
+        S.key = key;
+        log('info', null, '실전 바이비트 계정 연결');
       }, '연결했어요');
-      if (S.key) go('trade');
+      if (!key) return;
+      if (await confirmSheet('실전으로 바꿀까요?', ['지금은 모의 투자 중이에요. 실전으로 바꾸면 실제 돈으로 주문돼요.'], '실전으로 바꾸기')) await setMode('live');
+      else { renderStrip(); go('settings'); }
     };
   },
 
@@ -714,17 +759,42 @@ const RENDER = {
       lg.appendChild(d);
     });
     const box = $('#closed');
-    if (!S.client) { box.innerHTML = '<p class="dim">키를 연결하면 보여요</p>'; return; }
+    if (!S.client) { box.innerHTML = '<p class="dim">실전 키를 연결하면 보여요</p>'; return; }
     try {
-      const list = await S.client.closedPnl(50);
-      const sum = list.reduce((s, x) => s + x.pnl, 0);
-      const wins = list.filter((x) => x.pnl > 0).length;
-      box.innerHTML = list.length ? `<p class="sum">최근 ${list.length}건 · 승 ${wins} 패 ${list.length - wins} · 합계 <b class="${sum >= 0 ? 'up' : 'down'}">${signed(sum)} USDT</b></p>
-        ${list.map((x) => `<div class="hrow"><span>${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배</span>
+      const { list, base } = await tradeHistory(100);
+      const st = tradeStats(list, base);
+      box.innerHTML = list.length ? `<p class="sum">${st.n}건 · 승 ${st.wins} 패 ${st.losses} · 승률 ${st.rate.toFixed(0)}% · 합계 <b class="${st.pnl >= 0 ? 'up' : 'down'}">${signed(st.pnl)} ${unit()}</b> (${signed(st.ret, 2)}%)</p>
+        ${list.map((x) => `<div class="hrow"><span>${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
           <span class="dim">${fmtPrice(x.entry)} → ${fmtPrice(x.exit)}</span>
-          <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)}</b>
+          <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)} ${unit()}</b>
           <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>';
     } catch (e) { box.textContent = bybit.explain(e); }
+  },
+
+  paper() {
+    const el = screenBody('paper');
+    const ps = paper.state();
+    el.innerHTML = `<section class="card">
+      <p>${S.mode === 'paper' ? '<b>지금 모의 투자 중이에요.</b>' : '지금은 실전이에요. 위쪽 <b>모의</b> 버튼으로 바꿀 수 있어요.'}</p>
+      <p class="dim">바이비트 키 없이 실제 바이비트 시세로 이 기기 안에서만 주문해요. 수수료(0.055%)·익절·손절·청산까지 실제처럼 계산해요.</p>
+      <div class="grid4 pgrid"><div><small>시작 금액</small>${money(ps.start)}</div><div><small>잔고</small>${money(ps.balance)}</div><div><small>열린 포지션</small>${Object.keys(ps.pos).length}개</div><div><small>거래</small>${ps.hist.length}회</div></div>
+    </section>
+    <section class="card"><div class="card-h"><b>처음부터 다시</b></div>
+      <label class="field"><span>시작 금액</span><input type="number" id="pstart" value="${ps.start}" min="100" max="10000000" step="100" inputmode="decimal"><em>USDT(모의)</em></label>
+      <p class="dim">초기화하면 모의 잔고·포지션·거래 기록이 모두 지워져요.</p>
+      <button type="button" class="btn danger" data-act="preset">모의 계좌 초기화</button>
+    </section>`;
+    el.onclick = async (e) => {
+      if (!e.target.closest('[data-act="preset"]')) return;
+      if (S.run && S.run.on && S.mode === 'paper') { toast('오토 모드를 먼저 멈춰주세요', true); return; }
+      const v = Math.min(1e7, Math.max(100, Number($('#pstart').value) || 10000));
+      if (await confirmSheet('모의 계좌 초기화', [`잔고를 ${money(v)} USDT(모의)로 다시 시작해요. 모의 포지션·기록이 지워져요.`], '초기화', true)) {
+        await paper.reset(v);
+        await refresh();
+        toast('모의 계좌를 초기화했어요');
+        RENDER.paper();
+      }
+    };
   },
 
   install() {
@@ -783,11 +853,18 @@ async function boot() {
 
   if (/^#(office|trade)?$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   await loadSaved();
-  const key = await bybit.loadKey();
-  S.env = key ? key.env : 'live';
+  await paper.load(lastPrice, (sym, why) => {
+    if (S.mode !== 'paper') return;
+    if (why) log(why === '익절' ? 'close' : why === '청산' ? 'err' : 'sl', sym, `[모의] ${short(sym)} ${why}`);
+    clearTimeout(boot.pr);
+    boot.pr = setTimeout(refresh, 150);
+  });
+  S.key = await bybit.loadKey();
+  S.mode = store.lsGet('tradeMode', 'paper');
+  if (S.mode === 'live' && !S.key) S.mode = 'paper';
   route();
   renderStrip();
-  await setKey(key);
+  await applyMode();
 
   on((what) => {
     renderStrip();
@@ -796,7 +873,7 @@ async function boot() {
       if (what === 'ticker') { renderPxHead(); if (ui.tf !== '5') drawChart(); }
       else if (what === 'log') { renderTools(); }
       else if (what === 'bars') { renderPxHead(); drawChart(); }
-      else if (what === 'account' || what === 'run') {
+      else if (what === 'account' || what === 'run' || what === 'mode') {
         const focused = document.activeElement && document.activeElement.id === 'slin';
         if (!focused) renderTrade();
       }
