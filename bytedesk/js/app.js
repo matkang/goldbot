@@ -8,7 +8,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -20,7 +20,7 @@ const ui = {
   lev: store.lsGet('lev', 20),
   pct: store.lsGet('pct', 10),
   tp: store.lsGet('tp', 10),
-  mode: store.lsGet('mode', 'trade'),
+  mode: 'office', // 앱을 열면 항상 사무실부터
   busy: false,
 };
 let chart = null;
@@ -180,7 +180,7 @@ const SCREENS = ['settings', 'keys', 'auto', 'history', 'install'];
 function route() {
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
-  if (!screen && (h === 'office' || h === 'trade')) { ui.mode = h; store.lsSet('mode', h); }
+  if (!screen && (h === 'office' || h === 'trade')) ui.mode = h;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('on', b.dataset.mode === ui.mode));
   $('#panel-office').hidden = !!screen || ui.mode !== 'office';
   $('#panel-trade').hidden = !!screen || ui.mode !== 'trade';
@@ -249,7 +249,7 @@ function renderTrade() {
     root.innerHTML = `
       <div class="coin-row" id="coins"></div>
       <div class="px-head" id="pxhead"></div>
-      <div class="chart-tools"><div class="ptabs tf" id="tfs"></div><div class="ind-row" id="inds"></div></div>
+      <div class="chart-tools"><div class="ptabs tf" id="tfs"></div><div class="ind-row" id="inds"></div><div class="src dim" id="chartsrc"></div></div>
       <div class="chart-box ${ui.ind.rsi ? 'tall' : ''}" id="chartbox"><canvas id="chart"></canvas></div>
       <div id="verdictmini"></div>
       <div id="poscard"></div>
@@ -310,6 +310,8 @@ function renderTools() {
   $('#tfs').innerHTML = [['5', '5m'], ['15', '15m'], ['60', '1H']].map(([v, l]) => `<button type="button" class="${ui.tf === v ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
   const inds = [...Object.entries(LINES).map(([k, v]) => [k, v.name]), ['bb', '볼린저'], ['vol', '거래량'], ['rsi', 'RSI']];
   $('#inds').innerHTML = inds.map(([k, n]) => `<button type="button" class="ind ${ui.ind[k] ? 'on' : ''}" data-ind="${k}">${n}</button>`).join('');
+  const envKey = S.key ? S.key.env : S.env;
+  $('#chartsrc').textContent = `${short(ui.sym)}/USDT 무기한 · 바이비트${envKey === 'testnet' ? ' 테스트넷' : ''} 실시간 시세 · ${{ 5: '5분봉', 15: '15분봉', 60: '1시간봉' }[ui.tf]}`;
   const m = officeView && officeView.lastMeeting(ui.sym);
   const vm = $('#verdictmini');
   vm.innerHTML = m ? `<div class="vmini v-${m.final}"><b>${m.final === 'flat' ? '관망' : m.final.toUpperCase()}</b><span>${esc(m.planText || m.summary)}</span></div>` : '';
@@ -779,6 +781,7 @@ async function boot() {
   $('#settings-btn').onclick = () => go('settings');
   window.addEventListener('hashchange', route);
 
+  if (/^#(office|trade)?$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   await loadSaved();
   const key = await bybit.loadKey();
   S.env = key ? key.env : 'live';
