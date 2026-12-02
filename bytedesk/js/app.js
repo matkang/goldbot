@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -746,12 +746,14 @@ const RENDER = {
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
+      <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
       <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
     </nav><p class="dim center">바이트데스크 v${VERSION} · 이 앱은 투자 조언이 아니에요<br>글꼴: 갈무리(Galmuri, SIL OFL 1.1)</p>`;
     el.onclick = async (e) => {
       const g = e.target.closest('[data-go]');
       if (g) { go(g.dataset.go); return; }
+      if (e.target.closest('[data-act="update"]')) { checkUpdate(); return; }
       if (e.target.closest('[data-act="reset"]')) {
         if (await confirmSheet('이 기기 데이터 지우기', ['연결한 키, 설정, 기록을 이 기기에서 지워요. 바이비트 계정의 포지션은 그대로예요.'], '지우기', true)) {
           await engine.stop('데이터 지움');
@@ -999,9 +1001,36 @@ function installBanner() {
   $('#ib-close').onclick = () => { b.hidden = true; store.lsSet('ibClosed', true); };
 }
 
+// 설정 → 업데이트 확인: 서버의 최신 버전과 비교해서 다르면 바로 새로 불러옴(앱 껐다 켤 필요 없음)
+let swReg = null;
+async function checkUpdate() {
+  const sub = $('#updsub');
+  if (sub) sub.textContent = '확인 중…';
+  try {
+    if (swReg) await swReg.update().catch(() => {});
+    const r = await fetch(`./js/app.js?v=${Date.now()}`, { cache: 'no-store' });
+    const remote = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
+    const waiting = swReg && (swReg.waiting || swReg.installing);
+    if ((remote && remote !== VERSION) || waiting) {
+      if (sub) sub.textContent = `v${remote || '새 버전'}로 바꾸는 중…`;
+      toast(`v${remote || '새 버전'}로 업데이트해요`);
+      if (S.run && S.run.on) log('info', null, '업데이트로 다시 불러옴 — 오토 모드는 이어서 실행돼요');
+      if (swReg && swReg.waiting) { swReg.waiting.postMessage('skip'); setTimeout(() => location.reload(), 1500); return; }
+      setTimeout(() => location.reload(), 600);
+      return;
+    }
+    if (sub) sub.textContent = `지금 v${VERSION} · 최신 버전이에요`;
+    toast(`최신 버전이에요 (v${VERSION})`);
+  } catch {
+    if (sub) sub.textContent = '확인 실패 — 인터넷 연결을 확인하세요';
+    toast('업데이트를 확인하지 못했어요 — 인터넷 연결을 확인하세요', true);
+  }
+}
+
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    swReg = reg;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
     const ask = (w) => {
       const t = $('#update-toast');
