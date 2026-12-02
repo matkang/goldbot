@@ -311,3 +311,15 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .pc.now { border-color: currentColor; }
 .pc.now b { font-size: 15px; }
 .pc.now em { display: block; font-style: normal; font-size: 10px; color: #9a9bd0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pbox-row.three { grid-template-columns: 1fr 1fr 1fr; }
+.pnlcard { margin-top: 6px; background: #14142a; border: 3px solid #0b0b18; box-shadow: inset 0 0 0 2px #2e2e58; padding: 6px 8px; }
+.pnlcard.up { box-shadow: inset 0 0 0 2px #1f6f4a; } .pnlcard.down { box-shadow: inset 0 0 0 2px #7a2a35; }
+.pnl-h { font-size: 12.5px; color: #f5c842; margin-bottom: 5px; display: flex; gap: 6px; align-items: center; }
+.pnl-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 5px; }
+.pnl-row > div { border: 2px solid #3a3a6a; padding: 3px 5px; min-width: 0; }
+.pnl-row small { display: block; font-size: 10.5px; color: #9a9bd0; white-space: nowrap; }
+.pnl-row b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pnl-row .up { border-color: #2a6a40; } .pnl-row .down { border-color: #7a2a35; }
+.pnl-row .up b { color: #36e07f; } .pnl-row .down b { color: #ff5c5c; }
+.pnlcard.up, .pnlcard.down { color: var(--text); } .pnl-row > div:not(.up):not(.down) b { color: var(--text); }

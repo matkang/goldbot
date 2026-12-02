@@ -252,6 +252,7 @@ export function normPos(p) {
     im: +(p.positionIM || p.positionBalance || 0),
     value: +p.positionValue || 0,
     idx: +p.positionIdx || 0,
+    openedAt: +p.createdTime || 0,
   };
 }
 

@@ -39,7 +39,7 @@ function view(sym, p) {
   return {
     symbol: sym, side: p.side, size: +p.size.toFixed(8), avg: p.avg, lev: p.lev, mark,
     liq: liqPrice(p), tp: p.tp || 0, sl: p.sl || 0,
-    upl: (mark - p.avg) * p.size * dir, im, value: p.size * mark, idx: 0,
+    upl: (mark - p.avg) * p.size * dir, im, value: p.size * mark, idx: 0, openedAt: p.openedAt,
   };
 }
 

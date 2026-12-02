@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -408,34 +408,52 @@ function renderTools() {
   renderPosBox();
 }
 
-// 차트 아래 박스: 포지션이 있으면 포지션(평단·손절·목표·실시간 수익률), 없으면 마지막 회의 판정(진입가 대비 실시간 %)
+// 차트 아래 박스: 포지션이 있으면 평단·손절·목표 + 별도 손익 칸(진입 시각·넣은 금액·손익 $·손익 %),
+// 없으면 마지막 회의 판정(진입·손절·목표와 진입가 대비 현재 %)
+const usd = (v, sign = false) => `${sign ? (v >= 0 ? '+' : '-') : (v < 0 ? '-' : '')}$${money(Math.abs(v))}`;
+function whenText(ms) {
+  if (!ms) return '-';
+  const d = new Date(ms);
+  const t = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return d.toDateString() === new Date().toDateString() ? t : `${d.getMonth() + 1}/${d.getDate()} ${t}`;
+}
 function renderPosBox() {
   const vm = $('#verdictmini');
   if (!vm) return;
   const p = posOf(ui.sym);
   const m = officeView && officeView.lastMeeting(ui.sym);
   let d = null;
-  if (p) {
-    const lp = livePnl(p);
-    d = { label: `내 포지션 · ${p.lev}배`, side: p.side, entry: p.avg, sl: p.sl, tp: p.tp, now: lp.roe, sub: `${signed(lp.upl)} ${unit()}`, nowLabel: '수익률' };
-  } else if (m && m.plan) {
-    const t = S.tickers[ui.sym];
-    const px = (t && t.last) || m.price;
-    const mv = ((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1);
-    d = { label: '회의 판정 (진입 안 함)', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp, now: mv, sub: '진입가 대비 가격', nowLabel: '현재' };
-  } else if (m) {
+  if (p) d = { label: `내 포지션 · ${p.lev}배`, side: p.side, entry: p.avg, sl: p.sl, tp: p.tp };
+  else if (m && m.plan) d = { label: '회의 판정 (진입 안 함)', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
+  else if (m) {
     vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정 · ${esc(m.summary)}</span></div></div>`;
     return;
   }
   if (!d) { vm.innerHTML = ''; return; }
   const pc = (v) => (v ? `${(((v / d.entry) - 1) * 100) >= 0 ? '+' : ''}${(((v / d.entry) - 1) * 100).toFixed(2)}%` : '');
+  let extra = '';
+  if (p) {
+    const lp = livePnl(p);
+    const cls = lp.upl >= 0 ? 'up' : 'down';
+    extra = `<div class="pnlcard ${cls}"><div class="pnl-h">손익 현황${S.mode === 'paper' ? ' <span class="tag">모의</span>' : ''}</div>
+      <div class="pnl-row">
+        <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
+        <div><small>넣은 금액</small><b>${usd(p.im)}</b></div>
+        <div class="${cls}"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
+        <div class="${cls}" id="pboxnow"><small>손익률</small><b>${signed(lp.roe, 2)}%</b></div>
+      </div></div>`;
+  } else {
+    const t = S.tickers[ui.sym];
+    const px = (t && t.last) || m.price;
+    const mv = ((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1);
+    d.label += ` · 진입가 대비 ${signed(mv, 2)}%`;
+  }
   vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}</span></div>
-    <div class="pbox-row">
+    <div class="pbox-row three">
       <div class="pc"><small>${p ? '평단' : '진입'}</small><b>${fmtPrice(d.entry)}</b></div>
       <div class="pc sl"><small>손절 <i>${pc(d.sl)}</i></small><b>${d.sl ? fmtPrice(d.sl) : '없음'}</b></div>
       <div class="pc tp"><small>목표 <i>${pc(d.tp)}</i></small><b>${d.tp ? fmtPrice(d.tp) : '없음'}</b></div>
-      <div class="pc now ${d.now >= 0 ? 'up' : 'down'}" id="pboxnow"><small>${d.nowLabel}</small><b>${signed(d.now, 2)}%</b><em>${esc(d.sub)}</em></div>
-    </div></div>`;
+    </div></div>${extra}`;
 }
 
 async function drawChart() {
