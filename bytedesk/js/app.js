@@ -9,11 +9,11 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.4.2';
+const VERSION = '1.4.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
-const signed = (v, d = 2) => (Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${money(v, d)}` : '-');
+const signed = (v, d = 2) => { if (!Number.isFinite(v)) return '-'; const r = Math.abs(v) < 0.5 * 10 ** -d ? 0 : v; return `${r >= 0 ? '+' : ''}${money(r, d)}`; };
 
 const ui = {
   sym: store.lsGet('sym', 'BTCUSDT'),
@@ -442,7 +442,7 @@ function renderPosBox() {
   const m = officeView && officeView.lastMeeting(ui.sym);
   let d = null;
   if (p) d = { label: `내 포지션 · ${p.lev}배`, side: p.side, entry: p.avg, sl: p.sl, tp: p.tp };
-  else if (m && m.plan) d = { label: '회의 판정 (진입 안 함)', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
+  else if (m && m.plan) d = { label: '회의 판정 · 아직 진입 안 함', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
   else if (m) {
     vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정 · ${esc(m.summary)}</span></div></div>`;
     return;
@@ -457,21 +457,45 @@ function renderPosBox() {
       <div class="pnl-row">
         <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
         <div><small>넣은 금액</small><b>${usd(p.im)}</b></div>
-        <div class="${cls}"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
-        <div class="${cls}" id="pboxnow"><small>손익률</small><b>${signed(lp.roe, 2)}%</b></div>
+        <div class="${cls}" id="pnlusdc"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
+        <div class="${cls}" id="pboxnow"><small>손익률</small><b id="pnlpct">${signed(lp.roe, 2)}%</b></div>
       </div></div>`;
   } else {
     const t = S.tickers[ui.sym];
     const px = (t && t.last) || m.price;
     const mv = ((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1);
-    d.label += ` · 진입가 대비 ${signed(mv, 2)}%`;
+    d.mv = mv;
+    extra = `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
+      <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 가격 그대로 걸려요</p>`;
   }
-  vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}</span></div>
+  vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}${Number.isFinite(d.mv) ? ` · 판정가 대비 <b id="pbmv">${signed(d.mv, 2)}%</b>` : ''}</span></div>
     <div class="pbox-row three">
       <div class="pc"><small>${p ? '평단' : '진입'}</small><b>${fmtPrice(d.entry)}</b></div>
       <div class="pc sl"><small>손절 <i>${pc(d.sl)}</i></small><b>${d.sl ? fmtPrice(d.sl) : '없음'}</b></div>
       <div class="pc tp"><small>목표 <i>${pc(d.tp)}</i></small><b>${d.tp ? fmtPrice(d.tp) : '없음'}</b></div>
     </div></div>${extra}`;
+}
+
+// 시세가 바뀔 때는 숫자만 바꿈(버튼을 다시 그리면 손가락 터치가 씹힘)
+function livePosBox() {
+  const p = posOf(ui.sym);
+  if (p && $('#pnlpct')) {
+    const lp = livePnl(p);
+    const cls = lp.upl >= 0 ? 'up' : 'down';
+    $('#pnlusd').textContent = usd(lp.upl, true);
+    $('#pnlpct').textContent = `${signed(lp.roe, 2)}%`;
+    $('#pnlusdc').className = cls; $('#pboxnow').className = cls;
+    const card = document.querySelector('.pnlcard'); if (card) card.className = `pnlcard ${cls}`;
+    return;
+  }
+  const m = officeView && officeView.lastMeeting(ui.sym);
+  if (!p && m && m.plan && $('#pbmv')) {
+    const t = S.tickers[ui.sym];
+    const px = (t && t.last) || m.price;
+    $('#pbmv').textContent = `${signed(((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1), 2)}%`;
+    return;
+  }
+  renderPosBox();
 }
 
 async function drawChart() {
@@ -631,6 +655,18 @@ async function onTradeClick(e) {
         S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요. 지금 시세로 바로 체결돼요.' : '실전 바이비트 계정에서 실제 돈으로 바로 체결돼요.',
       ], '주문하기');
       if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp }), '주문했어요');
+      break;
+    }
+    case 'follow': {
+      const m = officeView && officeView.lastMeeting(ui.sym);
+      if (!m || !m.plan) return;
+      if (!S.client) { go('keys'); return; }
+      const ok = await confirmSheet(`${short(ui.sym)} 판정대로 ${m.final === 'long' ? '롱' : '숏'} 진입`, [
+        `증거금: 사용 가능 잔고의 ${ui.pct}% · ${ui.lev}배`,
+        `손절 ${fmtPrice(m.plan.sl)} · 목표 ${fmtPrice(m.plan.tp)} (판정 가격)`,
+        S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요.' : '실전 바이비트 계정에서 실제 돈으로 체결돼요.',
+      ], '진입하기');
+      if (ok) guard(() => act.openManual({ sym: ui.sym, side: m.final, pct: ui.pct, lev: ui.lev, tpPrice: m.plan.tp, slPrice: m.plan.sl }), '판정대로 진입했어요');
       break;
     }
     case 'tp': guard(() => act.setTpPct({ sym: ui.sym, tpPct: v }), v ? '익절을 걸었어요' : '익절을 없앴어요'); break;
@@ -979,7 +1015,7 @@ async function boot() {
     updateOffice(what);
     if (!$('#panel-trade').hidden) {
       if (what === 'ticker') {
-        renderPxHead(); updateRoe(); renderPosBox(); renderBal(); drawChart();
+        renderPxHead(); updateRoe(); livePosBox(); renderBal(); drawChart();
         document.querySelectorAll('[data-roe]').forEach((e) => { const p = posOf(e.dataset.roe); if (!p) return; const r = livePnl(p).roe; e.textContent = `${signed(r, 1)}%`; e.className = `croe ${r >= 0 ? 'up' : 'down'}`; });
       }
       else if (what === 'log') { renderTools(); drawChart(); }

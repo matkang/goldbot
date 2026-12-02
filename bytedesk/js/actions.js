@@ -15,7 +15,7 @@ export async function preview({ sym, pct, lev }) {
   return { inst, px, ...entryPlan({ available, price: px, lev: Math.min(lev, inst.maxLev), pct, inst }) };
 }
 
-export async function openManual({ sym, side, pct, lev, tpPct }) {
+export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, slPrice: slAt }) {
   need();
   const inst = await S.market.instrument(sym);
   lev = Math.min(lev, inst.maxLev);
@@ -25,9 +25,13 @@ export async function openManual({ sym, side, pct, lev, tpPct }) {
   if (plan.tooSmall) throw new Error(`잔고가 적어요 — 최소 ${plan.minQty} 개(약 ${(plan.minQty * px / lev).toFixed(2)} ${unit()} 증거금) 필요`);
   if (posOf(sym) && posOf(sym).side !== side) throw new Error('반대 방향 포지션이 있어요 — 먼저 닫아주세요');
   await S.client.setLeverage(sym, lev);
-  const tp = tpPct ? roundStep(tpPrice(px, side, lev, tpPct), inst.tick) : undefined;
-  await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp });
-  log('open', sym, `[수동] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}`);
+  const tp = tpAt ? roundStep(tpAt, inst.tick) : (tpPct ? roundStep(tpPrice(px, side, lev, tpPct), inst.tick) : undefined);
+  const sl = slAt ? roundStep(slAt, inst.tick) : undefined;
+  const dir = side === 'long' ? 1 : -1;
+  if (tp && (Number(tp) - px) * dir <= 0) throw new Error('목표가가 이미 지나갔어요 — 회의를 다시 열어주세요');
+  if (sl && (px - Number(sl)) * dir <= 0) throw new Error('손절가가 이미 지나갔어요 — 회의를 다시 열어주세요');
+  await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl });
+  log('open', sym, `[${slAt ? '판정' : '수동'}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}${sl ? ` · 손절 ${sl}` : ''}`);
 }
 
 export async function addManual({ sym, pct, keepTpPct }) {
