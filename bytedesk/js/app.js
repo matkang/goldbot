@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.4.3';
+const VERSION = '1.5.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -301,12 +301,33 @@ async function meetingFor(sym) {
   return meeting(sym, await meetingData(sym), S.settings.auto);
 }
 
+// 회의 판정이 롱/숏이면 바로 자동 진입(설정: 끔 / 모의만 / 모의+실전)
+async function followVerdict(m) {
+  const mode = S.settings.auto.follow || 'paper';
+  if (!m || !m.plan || m.final === 'flat' || !S.client) return;
+  if (mode === 'off' || (mode === 'paper' && S.mode !== 'paper')) return;
+  const sym = m.sym;
+  if (posOf(sym)) { log('info', sym, `${short(sym)} 이미 포지션이 있어서 판정 자동 진입은 건너뜀`); return; }
+  if (S.run && S.run.on && S.run.trades && S.run.trades[sym]) return;
+  const a = S.settings.auto;
+  const lev = S.settings.pro.on ? (S.settings.pro.levByWeather[m.weather] || a.lev) : a.lev;
+  try {
+    await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: m.plan.tp, slPrice: m.plan.sl });
+    toast(`판정대로 자동 진입했어요 — ${short(sym)} ${m.final === 'long' ? '롱' : '숏'}${S.mode === 'paper' ? ' (모의)' : ''}`);
+    await refresh();
+  } catch (e) {
+    toast(`판정 자동 진입 실패: ${bybit.explain(e)}`, true);
+    log('err', sym, `판정 자동 진입 실패: ${bybit.explain(e)}`);
+  }
+}
+
 function renderOffice() {
   if (!officeView) {
     officeView = createOfficeView($('#panel-office'), {
       getSym: () => ui.sym,
       setSym: (x) => { ui.sym = x; store.lsSet('sym', x); },
       meetingData,
+      onVerdict: followVerdict,
       history: async () => ({ ...(await tradeHistory(100)), stats: tradeStats }),
     });
   }
@@ -465,8 +486,11 @@ function renderPosBox() {
     const px = (t && t.last) || m.price;
     const mv = ((px / m.plan.entry) - 1) * 100 * (m.final === 'long' ? 1 : -1);
     d.mv = mv;
-    extra = `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
+    const fm = S.settings.auto.follow || 'paper';
+    const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
+    extra = autoOn ? '' : `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
       <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 가격 그대로 걸려요</p>`;
+    if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
   vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}${Number.isFinite(d.mv) ? ` · 판정가 대비 <b id="pbmv">${signed(d.mv, 2)}%</b>` : ''}</span></div>
     <div class="pbox-row three">
@@ -810,6 +834,10 @@ const RENDER = {
       <section class="card"><div class="card-h"><b>진입 신호</b></div>
         <div class="seg" id="srcseg"><button type="button" data-src="rule" class="${a.source !== 'office' ? 'on' : ''}">진입 규칙(RSI+밴드)</button><button type="button" data-src="office" class="${a.source === 'office' ? 'on' : ''}">사무실 회의 판정</button></div>
         <p class="dim">회의 판정은 5분봉이 닫힐 때마다 회의를 열어 롱/숏 승인이 나면 진입해요(관망이면 쉼).</p></section>
+      <section class="card"><div class="card-h"><b>회의 시작 → 판정 바로 진입</b></div>
+        <div class="seg" id="folseg"><button type="button" data-fol="off" class="${a.follow === 'off' ? 'on' : ''}">끔</button><button type="button" data-fol="paper" class="${(a.follow || 'paper') === 'paper' ? 'on' : ''}">모의만</button><button type="button" data-fol="all" class="${a.follow === 'all' ? 'on' : ''}">모의+실전</button></div>
+        <p class="dim">사무실에서 회의 시작을 눌러 LONG/SHORT가 나오면 버튼 없이 바로 진입해요. 증거금 = 1차 증거금(%) · 배율 = 위 배율, 손절·목표 = 판정 가격. 그 코인에 이미 포지션이 있으면 건너뛰어요.</p>
+        <p class="warn">모의+실전은 실제 돈으로 바로 주문돼요.</p></section>
       <section class="card"><div class="card-h"><b>기본</b></div>
         ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
         ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
@@ -845,7 +873,13 @@ const RENDER = {
       <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>`;
     let syms = [...a.symbols];
     let src = a.source === 'office' ? 'office' : 'rule';
+    let fol = a.follow || 'paper';
     el.onclick = async (e) => {
+      const fb = e.target.closest('[data-fol]');
+      if (fb) {
+        if (fb.dataset.fol === 'all' && fol !== 'all' && !(await confirmSheet('실전에서도 자동 진입', ['실전일 때 회의 판정이 나오면 확인 없이 실제 돈으로 바로 주문해요.', '원금 손실이 날 수 있어요.'], '켜기', true))) return;
+        fol = fb.dataset.fol; el.querySelectorAll('[data-fol]').forEach((x) => x.classList.toggle('on', x === fb)); return;
+      }
       const sb = e.target.closest('[data-src]');
       if (sb) { src = sb.dataset.src; el.querySelectorAll('[data-src]').forEach((x) => x.classList.toggle('on', x === sb)); return; }
       const c = e.target.closest('[data-sym]');
@@ -875,7 +909,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, source: src, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
+            ...a, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),

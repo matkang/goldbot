@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const byId = Object.fromEntries(STAFF.map((s) => [s.id, s]));
 const TAGC = { LONG: 'long', SHORT: 'short', NEUTRAL: 'neu', HOLD: 'neu', RISKY: 'risky', SAFE: 'safe', APPROVE: 'ok', BULL: 'long', BEAR: 'short', OK: 'safe', WARN: 'risky' };
 
-export function createOfficeView(root, { getSym, setSym, meetingData, history }) {
+export function createOfficeView(root, { getSym, setSym, meetingData, history, onVerdict }) {
   root.innerHTML = `
     <div class="ofc-top">
       <div class="coin-row px-coins"></div>
@@ -279,6 +279,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history })
     lastMeeting[sym] = m;
     renderVerdict(m);
     log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+    if (onVerdict) { try { await onVerdict(m); } catch { /* 진입 실패는 onVerdict가 알림 */ } }
     running = false;
     meetBtn.disabled = false;
     meetBtn.textContent = '🔍 회의 시작';

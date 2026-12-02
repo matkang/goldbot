@@ -7,6 +7,7 @@ export const short = (s) => s.replace(/USDT$/, '');
 export const DEFAULTS = Object.freeze({
   auto: {
     source: 'rule',  // 'rule' = RSI+밴드 진입 규칙, 'office' = 사무실 회의 판정
+    follow: 'paper', // 회의 판정이 롱/숏이면 바로 자동 진입: 'off' | 'paper'(모의만) | 'all'(모의+실전)
     symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
     maxSymbols: 3,
     lev: 20,          // 배율
