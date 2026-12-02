@@ -228,7 +228,7 @@ export function createClient(key) {
       }
     },
     async closedPnl(limit = 50) {
-      const r = await call('GET', '/v5/position/closed-pnl', { category: 'linear', limit: String(limit) });
+      const r = await call('GET', '/v5/position/closed-pnl', { category: 'linear', limit: String(Math.min(100, limit)) });
       return r.list.map((x) => ({
         symbol: x.symbol, side: x.side === 'Buy' ? 'short' : 'long', // 닫는 주문 방향의 반대가 포지션 방향
         qty: +x.qty, entry: +x.avgEntryPrice, exit: +x.avgExitPrice, pnl: +x.closedPnl, lev: +x.leverage, at: +x.updatedTime,

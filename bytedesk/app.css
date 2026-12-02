@@ -331,3 +331,20 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .bc-grid .up { border-color: #2a6a40; } .bc-grid .down { border-color: #7a2a35; }
 .bc-grid .up b { color: #36e07f; } .bc-grid .down b { color: #ff5c5c; }
 .bc-foot { font-size: 11.5px; color: #8384b8; margin-top: 5px; }
+
+.stat3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 6px; }
+.stat3 > div { border: 2px solid #3a3a6a; background: #14142a; padding: 6px; text-align: center; }
+.stat3 small { display: block; color: #9a9bd0; font-size: 11px; }
+.stat3 b { display: block; font-size: 16px; }
+.stat3 em { display: block; font-style: normal; font-size: 10.5px; color: #8384b8; }
+.winbar { margin: 0 0 8px; }
+.wb-text { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px; }
+.wb-text i { font-style: normal; }
+.wb-bar { height: 8px; background: #ff5c6c; border: 2px solid #0b0b18; }
+.wb-win { display: block; height: 100%; background: #2fd47a; }
+.res-head, .res-row4 { display: grid; grid-template-columns: 34px 1fr 92px 64px; gap: 8px; align-items: center; }
+.res-head { font-size: 11px; color: #8384b8; padding: 2px 2px 4px; border-bottom: 2px solid #2e2e58; }
+.res-head span:nth-child(n+3), .res-row4 > b:nth-child(n+3) { text-align: right; }
+.res-row4 { padding: 7px 2px; border-bottom: 1px solid #2e2e58; font-size: 14px; font-variant-numeric: tabular-nums; }
+.res-row4 .rn { color: #f5c842; font-size: 13px; }
+.rc small { display: block; font-size: 11px; color: #8384b8; }

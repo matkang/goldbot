@@ -26,7 +26,8 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     </section>
     <section class="pcard results">
       <div class="pc-h"><b>◆ 내 거래 결과 ◆</b><span class="pill" id="res-n"></span></div>
-      <div class="stat4" id="stats"></div>
+      <div class="stat3" id="stats"></div>
+      <div class="winbar" id="winbar"></div>
       <div id="res"></div>
     </section>
     <div class="tape"><div class="tape-in" id="tape"></div></div>`;
@@ -161,16 +162,24 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     const { list, base, stats } = data;
     const st = stats(list, base);
     const u = unit();
+    const money2 = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
     statsEl.innerHTML = `<div><small>거래 횟수</small><b>${st.n}회</b></div>
-      <div><small>승률</small><b>${st.n ? `${st.rate.toFixed(0)}%` : '-'}</b><em>${st.wins}승 ${st.losses}패</em></div>
-      <div><small>누적 손익</small><b class="${st.pnl >= 0 ? 'up' : 'down'}">${st.pnl >= 0 ? '+' : ''}${st.pnl.toFixed(2)}</b><em>${u}</em></div>
-      <div><small>수익률</small><b class="${st.ret >= 0 ? 'up' : 'down'}">${st.ret >= 0 ? '+' : ''}${st.ret.toFixed(2)}%</b><em>${paperMode ? '시작 금액 대비' : '기록 시작 대비'}</em></div>`;
+      <div><small>누적 손익</small><b class="${st.pnl >= 0 ? 'up' : 'down'}">${st.n ? money2(st.pnl) : '-'}</b><em>${u}</em></div>
+      <div><small>누적 수익률</small><b class="${st.ret >= 0 ? 'up' : 'down'}">${st.n ? `${st.ret >= 0 ? '+' : ''}${st.ret.toFixed(2)}%` : '-'}</b><em>${paperMode ? '시작 금액 대비' : '기록 시작 대비'}</em></div>`;
+    const wb = root.querySelector('#winbar');
+    wb.innerHTML = st.n ? `<div class="wb-text"><b>승률 ${st.rate.toFixed(0)}%</b><span><i class="up">${st.wins}승</i> <i class="down">${st.losses}패</i></span></div>
+      <div class="wb-bar"><span class="wb-win"></span></div>` : '';
+    if (st.n) wb.querySelector('.wb-win').style.width = `${st.rate}%`;
     if (!list.length) { box.innerHTML = `<p class="dim small">아직 끝난 거래가 없어요. ${paperMode ? '모의 투자로' : '실전에서'} 거래가 끝나면 여기에 쌓여요.</p>`; return; }
-    box.innerHTML = list.slice(0, 15).map((r) => {
+    const SHOW = 30;
+    box.innerHTML = `<div class="res-head"><span>#</span><span>코인</span><span>손익</span><span>수익률</span></div>` + list.slice(0, SHOW).map((r, i) => {
       const d = new Date(r.at);
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      return `<div class="res-row"><span class="dim">${tm}</span><b class="${r.side === 'long' ? 'up' : 'down'}">${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'} ${r.lev}배${r.reason ? ` <i class="dim">${esc(r.reason)}</i>` : ''}</b><span class="${r.pnl >= 0 ? 'up' : 'down'}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}% · ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(2)}</span></div>`;
-    }).join('') + `<p class="dim small">% = 증거금 대비 · 금액 단위 ${u} · 수수료 포함</p>`;
+      const cls = r.pnl >= 0 ? 'up' : 'down';
+      return `<div class="res-row4"><b class="rn">${list.length - i}</b>
+        <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
+        <b class="${cls}">${money2(r.pnl)}</b><b class="${cls}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}%</b></div>`;
+    }).join('') + `<p class="dim small">${list.length > SHOW ? `최근 ${SHOW}건만 보여요(전체 ${list.length}건은 설정 → 매매 기록) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
   }
 
   function renderTape() {

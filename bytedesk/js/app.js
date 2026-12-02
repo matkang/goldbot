@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -328,7 +328,7 @@ function renderOffice() {
       setSym: (x) => { ui.sym = x; store.lsSet('sym', x); },
       meetingData,
       onVerdict: followVerdict,
-      history: async () => ({ ...(await tradeHistory(100)), stats: tradeStats }),
+      history: async () => ({ ...(await tradeHistory(500)), stats: tradeStats }),
     });
   }
   officeView.render();
@@ -940,10 +940,10 @@ const RENDER = {
     const box = $('#closed');
     if (!S.client) { box.innerHTML = '<p class="dim">실전 키를 연결하면 보여요</p>'; return; }
     try {
-      const { list, base } = await tradeHistory(100);
+      const { list, base } = await tradeHistory(500);
       const st = tradeStats(list, base);
       box.innerHTML = list.length ? `<p class="sum">${st.n}건 · 승 ${st.wins} 패 ${st.losses} · 승률 ${st.rate.toFixed(0)}% · 합계 <b class="${st.pnl >= 0 ? 'up' : 'down'}">${signed(st.pnl)} ${unit()}</b> (${signed(st.ret, 2)}%)</p>
-        ${list.map((x) => `<div class="hrow"><span>${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
+        ${list.map((x, i) => `<div class="hrow"><span><b>#${list.length - i}</b> ${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
           <span class="dim">${fmtPrice(x.entry)} → ${fmtPrice(x.exit)}</span>
           <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)} ${unit()}</b>
           <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>';
