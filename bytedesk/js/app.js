@@ -1,0 +1,763 @@
+import { S, on, emit, loadSaved, saveSettings, log, posOf } from './state.js';
+import * as store from './store.js';
+import * as bybit from './bybit.js';
+import * as engine from './engine.js';
+import * as act from './actions.js';
+import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
+import { createChart, fmtPrice } from './chart.js';
+import { createOffice } from './office.js';
+
+const VERSION = '1.0.0';
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
+const signed = (v, d = 2) => (Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${money(v, d)}` : '-');
+
+const ui = {
+  sym: store.lsGet('sym', 'BTCUSDT'),
+  side: 'long',
+  lev: store.lsGet('lev', 20),
+  pct: store.lsGet('pct', 10),
+  tp: store.lsGet('tp', 10),
+  mode: store.lsGet('mode', 'trade'),
+  busy: false,
+};
+let chart = null;
+let office = null;
+let pub = null;
+let priv = null;
+
+// ── 공통 UI ───────────────────────────────────────────────────
+function toast(msg, bad = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('bad', bad);
+  t.hidden = false;
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+function confirmSheet(title, lines, okText = '확인', danger = false) {
+  return new Promise((resolve) => {
+    const s = $('#sheet');
+    s.innerHTML = `<div class="sheet-card"><h3></h3><div class="sheet-lines"></div>
+      <div class="row2"><button type="button" class="btn ghost" data-r="0">취소</button>
+      <button type="button" class="btn ${danger ? 'danger' : 'primary'}" data-r="1"></button></div></div>`;
+    $('h3', s).textContent = title;
+    $('[data-r="1"]', s).textContent = okText;
+    const box = $('.sheet-lines', s);
+    lines.forEach((l) => { const p = document.createElement('p'); p.textContent = l; box.appendChild(p); });
+    s.hidden = false;
+    s.onclick = (e) => {
+      const r = e.target.closest('[data-r]');
+      if (!r && e.target !== s) return;
+      s.hidden = true;
+      s.onclick = null;
+      resolve(r ? r.dataset.r === '1' : false);
+    };
+  });
+}
+
+async function guard(fn, okMsg) {
+  if (ui.busy) return;
+  ui.busy = true;
+  document.body.classList.add('busy');
+  try {
+    await fn();
+    if (okMsg) toast(okMsg);
+    await refresh();
+  } catch (e) {
+    toast(bybit.explain(e), true);
+  } finally {
+    ui.busy = false;
+    document.body.classList.remove('busy');
+  }
+}
+
+// ── 데이터 ────────────────────────────────────────────────────
+async function refresh() {
+  if (!S.client) return;
+  try {
+    const [w, p] = await Promise.all([S.client.wallet(), S.client.positions()]);
+    S.wallet = w;
+    S.positions = p;
+    S.err = null;
+  } catch (e) {
+    S.err = bybit.explain(e);
+  }
+  emit('account');
+}
+let privDebounce = null;
+function privEvent() {
+  clearTimeout(privDebounce);
+  privDebounce = setTimeout(refresh, 600);
+}
+
+async function loadBars(sym) {
+  try {
+    const bars = await S.market.klines(sym, '5', 400);
+    const lastOpen = bars[bars.length - 1];
+    // 마지막 봉은 아직 진행 중
+    S.live[sym] = { ...lastOpen, closed: false };
+    S.bars[sym] = bars.slice(0, -1);
+    S.analysis[sym] = analyze(S.bars[sym], S.settings.auto);
+    emit('bars');
+  } catch (e) {
+    S.err = `시세를 못 받았어요: ${bybit.explain(e)}`;
+    emit('account');
+  }
+}
+
+function onKline(sym, k) {
+  const arr = S.bars[sym];
+  if (!arr) return;
+  if (k.closed) {
+    if (!arr.length || arr[arr.length - 1].t < k.t) {
+      arr.push({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v });
+      if (arr.length > 500) arr.splice(0, arr.length - 500);
+      S.analysis[sym] = analyze(arr, S.settings.auto);
+      const sig = S.analysis[sym] && S.analysis[sym].signal;
+      if (sig) log('signal', sym, `${short(sym)} ${sig.side === 'long' ? '롱' : '숏'} 신호 (${sig.strength === 'strong' ? '강함' : '약함'}) — RSI ${sig.rsi.toFixed(0)}`);
+      engine.onBarClose(sym);
+      emit('bars');
+    }
+    S.live[sym] = null;
+  } else {
+    S.live[sym] = k;
+    if (sym === ui.sym) drawChart();
+  }
+}
+
+function onTicker(sym, d, type) {
+  const t = S.tickers[sym] || {};
+  if (d.lastPrice) t.last = +d.lastPrice;
+  if (d.markPrice) t.mark = +d.markPrice;
+  if (d.price24hPcnt) t.pct = +d.price24hPcnt * 100;
+  S.tickers[sym] = t;
+  if (type === 'snapshot' || sym === ui.sym) emitThrottled();
+}
+let tickPending = false;
+function emitThrottled() {
+  if (tickPending) return;
+  tickPending = true;
+  setTimeout(() => { tickPending = false; emit('ticker'); }, 700);
+}
+
+function startStreams() {
+  pub && pub.close();
+  pub = bybit.createPublicStream(S.key ? S.key.env : S.env, {
+    onKline, onTicker, onState: (st) => { S.wsPub = st; renderStrip(); },
+  });
+  pub.watch(COINS);
+  priv && priv.close();
+  priv = null;
+  if (S.key) {
+    priv = bybit.createPrivateStream(S.key, {
+      onEvent: privEvent,
+      onState: (st) => { S.wsPriv = st; renderStrip(); if (st === 'auth_fail') toast('바이비트 실시간 로그인 실패 — 키를 확인하세요', true); },
+    });
+  }
+}
+
+async function setKey(key) {
+  S.key = key;
+  S.client = key ? bybit.createClient(key) : null;
+  if (key) S.env = key.env;
+  S.market = bybit.createMarket(key ? key.env : S.env);
+  S.positions = [];
+  S.wallet = null;
+  await Promise.all(COINS.map(loadBars));
+  startStreams();
+  await refresh();
+}
+
+// ── 라우팅 ────────────────────────────────────────────────────
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install'];
+function route() {
+  const h = location.hash.replace('#', '') || ui.mode;
+  const screen = SCREENS.includes(h) ? h : null;
+  if (!screen && (h === 'office' || h === 'trade')) { ui.mode = h; store.lsSet('mode', h); }
+  document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('on', b.dataset.mode === ui.mode));
+  $('#panel-office').hidden = !!screen || ui.mode !== 'office';
+  $('#panel-trade').hidden = !!screen || ui.mode !== 'trade';
+  document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.dataset.screen !== screen; });
+  if (screen) RENDER[screen]();
+  else if (ui.mode === 'trade') renderTrade();
+  else renderOffice();
+  window.scrollTo(0, 0);
+}
+function go(h) { if (location.hash === `#${h}`) route(); else location.hash = h; }
+
+// ── 상단 띠 ───────────────────────────────────────────────────
+function renderStrip() {
+  const s = $('#strip');
+  const envName = bybit.ENVS[S.key ? S.key.env : S.env].name;
+  const dot = (st) => (st === 'open' ? 'ok' : st === 'connecting' ? 'mid' : 'bad');
+  let bal = '키 연결 안 됨';
+  if (S.key && S.wallet) bal = `자산 ${money(S.wallet.equity)} · 사용 가능 ${money(S.wallet.available)} USDT`;
+  else if (S.key) bal = S.err || '잔고 불러오는 중…';
+  s.innerHTML = `<span class="env env-${esc(S.key ? S.key.env : S.env)}">${esc(envName)}</span>
+    <span class="bal">${esc(bal)}</span>
+    <span class="dots"><i class="d ${dot(S.wsPub)}" title="시세"></i>${S.key ? `<i class="d ${S.wsPriv === 'open' ? 'ok' : 'bad'}" title="계정"></i>` : ''}</span>`;
+  s.hidden = false;
+  s.onclick = () => { if (!S.key) go('keys'); };
+}
+
+// ── 사무실 ────────────────────────────────────────────────────
+function renderOffice() {
+  const root = $('#panel-office');
+  if (!office) {
+    root.innerHTML = '<div class="office-coins coin-row"></div><div id="office-root"></div>';
+    office = createOffice($('#office-root'));
+  }
+  const row = $('.office-coins', root);
+  row.innerHTML = COINS.map((c) => `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}</button>`).join('');
+  row.onclick = (e) => { const b = e.target.closest('[data-sym]'); if (b) { ui.sym = b.dataset.sym; store.lsSet('sym', ui.sym); renderOffice(); } };
+  updateOffice();
+}
+
+function updateOffice() {
+  if (!office || $('#panel-office').hidden) return;
+  const a = S.analysis[ui.sym];
+  const L = staffLines(ui.sym, a);
+  const t = S.tickers[ui.sym] || {};
+  const run = S.run && S.run.on;
+  const p = posOf(ui.sym);
+  let tradeLine = run ? `오토 모드 중 · ${S.run.count}/${S.run.maxTrades}회 · ${S.run.symbols.map(short).join('·')} 감시` : '대기 중 — 트레이딩 탭에서 오토 모드를 켜면 일할게요';
+  if (L.signal) tradeLine = L.signal;
+  if (p) tradeLine = `${short(ui.sym)} ${p.side === 'long' ? '롱' : '숏'} 보유 · 손익 ${signed(p.upl)} USDT`;
+  office.update({
+    weatherTier: a ? a.weather.tier : 'cloudy',
+    sym: short(ui.sym),
+    price: t.last ? fmtPrice(t.last) : '',
+    up: (t.pct || 0) >= 0,
+    running: run,
+    mood: a ? { chart: a.rsi < 35 ? 1 : a.rsi > 65 ? -1 : 0, trend: a.trend === 'up' ? 1 : -1, risk: a.weather.tier === 'storm' ? -1 : a.weather.tier === 'clear' ? 1 : 0, trade: p ? (p.upl >= 0 ? 1 : -1) : 0 } : null,
+    staff: { chart: L.chart, trend: L.trend, risk: L.risk, trade: tradeLine },
+    feedItems: S.logs.slice(0, 8),
+  });
+}
+
+// ── 트레이딩 ──────────────────────────────────────────────────
+function renderTrade() {
+  const root = $('#panel-trade');
+  if (!root.dataset.built) {
+    root.dataset.built = '1';
+    root.innerHTML = `
+      <div class="coin-row" id="coins"></div>
+      <div class="px-head" id="pxhead"></div>
+      <div class="chart-box"><canvas id="chart"></canvas></div>
+      <div id="poscard"></div>
+      <div id="ordercard"></div>
+      <div id="autocard"></div>
+      <div id="others"></div>`;
+    chart = createChart($('#chart'));
+    $('#coins').onclick = (e) => {
+      const b = e.target.closest('[data-sym]');
+      if (!b) return;
+      ui.sym = b.dataset.sym;
+      store.lsSet('sym', ui.sym);
+      renderTrade();
+    };
+    root.addEventListener('click', onTradeClick);
+    root.addEventListener('input', onTradeInput);
+  }
+  $('#coins').innerHTML = COINS.map((c) => {
+    const p = posOf(c);
+    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i>` : ''}</button>`;
+  }).join('');
+  renderPxHead();
+  drawChart();
+  renderPos();
+  renderOrder();
+  renderAuto();
+  renderOthers();
+}
+
+function renderPxHead() {
+  const el = $('#pxhead');
+  if (!el) return;
+  const t = S.tickers[ui.sym] || {};
+  const a = S.analysis[ui.sym];
+  const w = a ? WEATHER[a.weather.tier] : null;
+  el.innerHTML = `<b>${short(ui.sym)}/USDT</b>
+    <span class="big">${t.last ? fmtPrice(t.last) : '…'}</span>
+    <span class="${(t.pct || 0) >= 0 ? 'up' : 'down'}">${t.pct !== undefined ? `${t.pct >= 0 ? '+' : ''}${t.pct.toFixed(2)}%` : ''}</span>
+    ${w ? `<span class="wx" title="${esc(w.desc)}">${w.icon} ${esc(w.name)}</span>` : ''}
+    ${a ? `<span class="rsi">RSI ${a.rsi.toFixed(0)}</span>` : ''}`;
+}
+
+function drawChart() {
+  if (!chart || $('#panel-trade').hidden) return;
+  const bars = (S.bars[ui.sym] || []).slice();
+  const live = S.live[ui.sym];
+  if (live) bars.push(live);
+  chart.set(bars, posOf(ui.sym));
+}
+
+function renderPos() {
+  const el = $('#poscard');
+  const p = posOf(ui.sym);
+  if (!p) { el.innerHTML = ''; return; }
+  const roe = p.im ? (p.upl / p.im) * 100 : 0;
+  const mine = S.run && S.run.trades && S.run.trades[ui.sym];
+  el.innerHTML = `<section class="card pos ${p.side}">
+    <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">오토 ${mine.stage}차</span>` : '<span class="tag dim">직접</span>'}
+      <span class="pnl ${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)} USDT (${signed(roe, 1)}%)</span></div>
+    <div class="grid4">
+      <div><small>수량</small>${p.size}</div><div><small>평단</small>${fmtPrice(p.avg)}</div>
+      <div><small>증거금</small>${money(p.im)}</div><div><small>표시가</small>${fmtPrice(p.mark)}</div>
+      <div><small>익절</small>${p.tp ? fmtPrice(p.tp) : '없음'}</div><div><small>손절</small>${p.sl ? fmtPrice(p.sl) : '없음'}</div>
+      <div><small>청산가</small>${p.liq ? fmtPrice(p.liq) : '-'}</div><div></div>
+    </div>
+    <div class="lbl">익절 다시 걸기 (평단 기준 수익률)</div>
+    <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip" data-act="tp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip" data-act="tp" data-v="0">없앰</button></div>
+    <div class="lbl">추가 진입 (사용 가능 잔고의)</div>
+    <div class="chips">${[10, 15, 33, 50].map((v) => `<button type="button" class="chip" data-act="add" data-v="${v}">${v}%</button>`).join('')}</div>
+    <div class="lbl">닫기</div>
+    <div class="chips">${[25, 50].map((v) => `<button type="button" class="chip" data-act="close" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip danger" data-act="close" data-v="100">전부 닫기</button></div>
+    <div class="lbl">손절가</div>
+    <div class="row2"><input id="slin" inputmode="decimal" placeholder="${p.sl ? fmtPrice(p.sl) : '가격 입력'}"><button type="button" class="btn" data-act="sl">손절 걸기</button></div>
+  </section>`;
+}
+
+function renderOrder() {
+  const el = $('#ordercard');
+  if (posOf(ui.sym)) { el.innerHTML = ''; return; }
+  el.innerHTML = `<section class="card">
+    <div class="seg"><button type="button" class="${ui.side === 'long' ? 'on long' : ''}" data-act="side" data-v="long">롱 (오를 때)</button>
+      <button type="button" class="${ui.side === 'short' ? 'on short' : ''}" data-act="side" data-v="short">숏 (내릴 때)</button></div>
+    <div class="lbl">배율 <b id="levv">${ui.lev}배</b></div>
+    <input type="range" id="levr" min="1" max="100" value="${ui.lev}">
+    <div class="lbl">증거금 (사용 가능 잔고의)</div>
+    <div class="chips">${[5, 10, 13, 20, 33, 50].map((v) => `<button type="button" class="chip ${ui.pct === v ? 'on' : ''}" data-act="pct" data-v="${v}">${v}%</button>`).join('')}</div>
+    <div class="lbl">익절 (증거금 대비 수익률)</div>
+    <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
+    <div class="preview" id="preview">…</div>
+    <button type="button" class="btn big ${ui.side}" data-act="order">${S.key ? `${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 시장가 주문` : '키 연결하고 주문하기'}</button>
+  </section>`;
+  updatePreview();
+}
+
+async function updatePreview() {
+  const el = $('#preview');
+  if (!el || !S.key || !S.wallet) { if (el) el.textContent = S.key ? '잔고 불러오는 중…' : '바이비트 API 키를 연결하면 주문할 수 있어요'; return; }
+  try {
+    const p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev });
+    if (ui.lev > p.inst.maxLev) { ui.lev = p.inst.maxLev; }
+    const tp = ui.tp ? tpPrice(p.px, ui.side, Math.min(ui.lev, p.inst.maxLev), ui.tp) : 0;
+    el.textContent = p.tooSmall
+      ? `잔고가 적어요 — 최소 수량 ${p.minQty}개 (증거금 약 ${money(p.minQty * p.px / ui.lev)} USDT)`
+      : `증거금 ${money(p.margin)} USDT × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} USDT (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''} · 최대 ${p.inst.maxLev}배`;
+  } catch (e) {
+    el.textContent = bybit.explain(e);
+  }
+}
+
+function renderAuto() {
+  const el = $('#autocard');
+  const a = S.settings.auto;
+  const run = S.run && S.run.on;
+  const pro = S.settings.pro.on;
+  let body;
+  if (run) {
+    const left = Math.max(0, S.run.until - Date.now());
+    const trades = Object.entries(S.run.trades || {});
+    body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')}</p>
+      <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
+      ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
+      <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
+      <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
+  } else {
+    body = `<p class="dim">${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
+      <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button>
+      <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
+  }
+  el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">지표 신호</span></div>${body}</section>`;
+}
+
+function renderOthers() {
+  const el = $('#others');
+  const others = S.positions.filter((p) => p.symbol !== ui.sym);
+  el.innerHTML = others.length ? `<section class="card"><div class="card-h"><b>다른 포지션</b></div>
+    ${others.map((p) => `<button type="button" class="other" data-sym2="${esc(p.symbol)}"><b>${esc(short(p.symbol))}</b> ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배 <span class="${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)}</span></button>`).join('')}</section>` : '';
+}
+
+function onTradeInput(e) {
+  if (e.target.id === 'levr') {
+    ui.lev = Number(e.target.value);
+    store.lsSet('lev', ui.lev);
+    $('#levv').textContent = `${ui.lev}배`;
+    clearTimeout(onTradeInput.h);
+    onTradeInput.h = setTimeout(updatePreview, 200);
+  }
+}
+
+async function onTradeClick(e) {
+  const o = e.target.closest('[data-sym2]');
+  if (o) { ui.sym = o.dataset.sym2; renderTrade(); return; }
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const v = Number(b.dataset.v);
+  switch (b.dataset.act) {
+    case 'side': ui.side = b.dataset.v; renderOrder(); break;
+    case 'pct': ui.pct = v; store.lsSet('pct', v); renderOrder(); break;
+    case 'tpp': ui.tp = v; store.lsSet('tp', v); renderOrder(); break;
+    case 'order': {
+      if (!S.key) { go('keys'); return; }
+      let p;
+      try { p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev }); } catch (err) { toast(bybit.explain(err), true); return; }
+      const ok = await confirmSheet(`${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 주문`, [
+        `증거금 ${money(p.margin)} USDT · ${Math.min(ui.lev, p.inst.maxLev)}배`,
+        `포지션 크기 약 ${money(p.notional)} USDT`,
+        ui.tp ? `익절: 증거금 대비 +${ui.tp}%` : '익절 없음',
+        `${bybit.ENVS[S.key.env].name} 계정에서 시장가로 바로 체결돼요.`,
+      ], '주문하기');
+      if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp }), '주문했어요');
+      break;
+    }
+    case 'tp': guard(() => act.setTpPct({ sym: ui.sym, tpPct: v }), v ? '익절을 걸었어요' : '익절을 없앴어요'); break;
+    case 'add': {
+      if (await confirmSheet(`${short(ui.sym)} 추가 진입`, [`사용 가능 잔고의 ${v}%를 같은 방향으로 더 넣어요.`, '추가 뒤 익절은 새 평단 기준으로 다시 거는 게 좋아요.'], '추가하기')) {
+        guard(() => act.addManual({ sym: ui.sym, pct: v }), '추가했어요');
+      }
+      break;
+    }
+    case 'close': {
+      if (await confirmSheet(`${short(ui.sym)} ${v >= 100 ? '전부' : `${v}%`} 닫기`, ['시장가로 바로 닫아요.'], '닫기', true)) {
+        guard(() => act.closeManual({ sym: ui.sym, pct: v }), '닫았어요');
+      }
+      break;
+    }
+    case 'sl': {
+      const raw = $('#slin').value.replace(/,/g, '').trim();
+      const price = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(price) || price < 0) { toast('가격을 숫자로 넣어주세요', true); return; }
+      guard(() => act.setSlPrice({ sym: ui.sym, price }), price ? '손절을 걸었어요' : '손절을 없앴어요');
+      break;
+    }
+    case 'autoset': go('auto'); break;
+    case 'autostart': {
+      if (!S.key) { go('keys'); return; }
+      const a = S.settings.auto;
+      const ok = await confirmSheet('오토 모드 켜기', [
+        `${a.symbols.map(short).join('·')}에서 지표 신호가 나오면 자동으로 진입·추가 진입·익절해요.`,
+        `최대 ${a.maxTrades}회, ${a.hours}시간 동안. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별(프로)' : `${a.lev}배`}.`,
+        `추가 진입은 최대 4차까지 — 손실이 커질수록 더 넣는 방식이라 한 번에 큰 손실이 날 수 있어요.`,
+        '원금 손실이 날 수 있고 높은 배율에서는 증거금을 전부 잃을 수 있어요. 주문과 손익의 책임은 본인에게 있어요.',
+        '앱 화면이 켜져 있을 때만 주문해요.',
+      ], '동의하고 켜기');
+      if (ok) {
+        try { await engine.start({}); toast('오토 모드를 켰어요'); } catch (err) { toast(bybit.explain(err), true); }
+        renderAuto();
+      }
+      break;
+    }
+    case 'autostop': await engine.stop(); renderAuto(); break;
+    default:
+  }
+}
+
+// ── 설정 화면들 ───────────────────────────────────────────────
+function screenBody(name) { return $(`#${name}-body`); }
+
+const RENDER = {
+  settings() {
+    const el = screenBody('settings');
+    el.innerHTML = `<nav class="menu">
+      <button type="button" data-go="keys"><b>바이비트 연결</b><span>${S.key ? `${esc(bybit.ENVS[S.key.env].name)} · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
+      <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
+      <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
+      <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
+      <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
+    </nav><p class="dim center">바이트데스크 v${VERSION} · 이 앱은 투자 조언이 아니에요</p>`;
+    el.onclick = async (e) => {
+      const g = e.target.closest('[data-go]');
+      if (g) { go(g.dataset.go); return; }
+      if (e.target.closest('[data-act="reset"]')) {
+        if (await confirmSheet('이 기기 데이터 지우기', ['연결한 키, 설정, 기록을 이 기기에서 지워요. 바이비트 계정의 포지션은 그대로예요.'], '지우기', true)) {
+          await engine.stop('데이터 지움');
+          for (const k of ['bybitKey', 'settings', 'run', 'logs']) await store.del(k);
+          try { localStorage.clear(); } catch { /* 무시 */ }
+          location.hash = '';
+          location.reload();
+        }
+      }
+    };
+  },
+
+  keys() {
+    const el = screenBody('keys');
+    if (S.key) {
+      const k = S.key;
+      el.innerHTML = `<section class="card">
+        <p><b>${esc(bybit.ENVS[k.env].name)}</b> 계정에 연결됨</p>
+        <p class="dim">API 키 ${esc(k.apiKey.slice(0, 4))}••••${esc(k.apiKey.slice(-3))} · 연결 ${new Date(k.at).toLocaleDateString('ko-KR')}</p>
+        <p class="dim">권한: ${esc((k.perms && k.perms.contract || []).join(', ') || '-')}</p>
+        ${k.perms && k.perms.expires ? `<p class="dim">키 만료: ${esc(new Date(k.perms.expires).toLocaleDateString('ko-KR'))}</p>` : ''}
+        <p class="dim">비밀 키는 이 기기 안에 꺼낼 수 없는 형태로만 저장돼 있어요. 앱도 원문을 다시 볼 수 없고, 바이비트 말고 다른 곳으로 보내지 않아요.</p>
+        <button type="button" class="btn danger" data-act="disc">연결 해제</button></section>`;
+      el.onclick = async (e) => {
+        if (!e.target.closest('[data-act="disc"]')) return;
+        if (S.run && S.run.on) { toast('오토 모드를 먼저 멈춰주세요', true); return; }
+        if (await confirmSheet('연결 해제', ['이 기기에서 키를 지워요. 바이비트에서도 키를 지우면 더 안전해요.'], '해제', true)) {
+          await bybit.disconnectKey();
+          await setKey(null);
+          toast('연결을 해제했어요');
+          RENDER.keys();
+        }
+      };
+      return;
+    }
+    el.innerHTML = `<section class="card">
+      <div class="lbl">어느 계정에 연결할까요?</div>
+      <div class="seg env-seg">
+        <button type="button" data-env="demo" class="on">데모(모의 돈)</button>
+        <button type="button" data-env="live">실전</button>
+        <button type="button" data-env="testnet">테스트넷</button>
+      </div>
+      <p class="dim" id="envnote"></p>
+      <label class="lbl" for="ak">API Key</label><input id="ak" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label class="lbl" for="as">API Secret</label><input id="as" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="button" class="btn primary big" data-act="connect">연결하기</button>
+    </section>
+    <section class="card guide">
+      <div class="card-h"><b>키 만드는 법</b></div>
+      <ol>
+        <li>바이비트 앱/웹 → 프로필 → <b>API</b> → <b>새 키 만들기</b> → <b>시스템 생성 API 키</b>.
+          데모로 연결하려면 먼저 <b>데모 트레이딩</b>으로 전환한 뒤 같은 메뉴에서 만드세요.</li>
+        <li>사용 방식: <b>API 거래</b>, 권한: <b>읽기·쓰기</b>.</li>
+        <li><b>계약(Contract)</b> → 주문·포지션에 체크. <b>통합거래계좌(UTA)</b>도 켜세요.</li>
+        <li><b>출금(Withdrawal)</b>·자산 이체 권한은 끄세요. 출금 권한이 켜진 키는 이 앱이 받지 않아요.</li>
+        <li>IP 제한은 <b>없음</b>으로 두세요(휴대폰은 IP가 계속 바뀌어요). 이 경우 키는 3개월 뒤 만료돼요.</li>
+        <li>단방향(One-Way) 포지션 모드에서 동작해요.</li>
+      </ol>
+    </section>`;
+    let env = 'demo';
+    const note = () => {
+      $('#envnote').textContent = {
+        demo: '모의 돈으로 실제 시세에 주문해요. 처음엔 데모로 충분히 돌려보세요.',
+        live: '실제 돈으로 주문해요.',
+        testnet: '테스트넷 전용 계정과 키가 필요해요(시세가 실전과 달라요).',
+      }[env];
+    };
+    note();
+    el.onclick = async (e) => {
+      const b = e.target.closest('[data-env]');
+      if (b) {
+        env = b.dataset.env;
+        el.querySelectorAll('[data-env]').forEach((x) => x.classList.toggle('on', x === b));
+        note();
+        return;
+      }
+      if (!e.target.closest('[data-act="connect"]')) return;
+      if (!(await store.durable())) { toast('이 브라우저는 저장소가 막혀 있어요(사생활 보호 모드?)', true); return; }
+      const ak = $('#ak').value;
+      const as = $('#as').value;
+      await guard(async () => {
+        const key = await bybit.connectKey(ak, as, env);
+        $('#as').value = '';
+        await setKey(key);
+        log('info', null, `${bybit.ENVS[env].name} 계정 연결`);
+      }, '연결했어요');
+      if (S.key) go('trade');
+    };
+  },
+
+  auto() {
+    const el = screenBody('auto');
+    const st = S.settings;
+    const a = st.auto;
+    const p = st.pro;
+    const num = (id, label, v, min, max, step = 1, unit = '') => `<label class="field"><span>${label}</span><input type="number" id="${id}" value="${v}" min="${min}" max="${max}" step="${step}" inputmode="decimal"><em>${unit}</em></label>`;
+    el.innerHTML = `
+      <section class="card"><div class="card-h"><b>종목</b><span class="dim">최대 ${a.maxSymbols}개</span></div>
+        <div class="chips" id="symchips">${COINS.map((c) => `<button type="button" class="chip ${a.symbols.includes(c) ? 'on' : ''}" data-sym="${c}">${short(c)}</button>`).join('')}</div></section>
+      <section class="card"><div class="card-h"><b>기본</b></div>
+        ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
+        ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
+        ${num('f-tp', '익절', a.tpPct, 1, 200, 1, '% 수익')}
+        ${num('f-trades', '최대 매매', a.maxTrades, 1, 200, 1, '회')}
+        ${num('f-hours', '실행 시간', a.hours, 1, 72, 1, '시간')}
+        <label class="field sw"><span>추세 반대(약한) 신호 건너뛰기</span><input type="checkbox" id="f-weak" ${a.skipWeak ? 'checked' : ''}></label>
+      </section>
+      <section class="card"><div class="card-h"><b>추가 진입 (물타기)</b></div>
+        <p class="dim">증거금 대비 손실이 기준 이상이고 조건이 맞으면 더 넣어요. 강제 기준을 넘으면 조건 없이 넣어요.</p>
+        <table class="dca"><thead><tr><th></th><th>손실 기준</th><th>조건</th><th>강제</th><th>비중(잔고)</th></tr></thead><tbody>
+        ${a.dca.map((d, i) => `<tr><td>${d.stage}차</td>
+          <td><input type="number" data-dca="${i}" data-k="lossPct" value="${d.lossPct}" min="1" max="99"></td>
+          <td><select data-dca="${i}" data-k="cond"><option value="rsi" ${d.cond === 'rsi' ? 'selected' : ''}>RSI</option><option value="bb" ${d.cond === 'bb' ? 'selected' : ''}>밴드</option></select></td>
+          <td><input type="number" data-dca="${i}" data-k="forcePct" value="${d.forcePct}" min="1" max="99"></td>
+          <td><input type="number" data-dca="${i}" data-k="sizePct" value="${d.sizePct}" min="0" max="100"></td></tr>`).join('')}
+        </tbody></table>
+        <p class="dim">비중을 0으로 두면 그 단계는 건너뛰어요.</p>
+      </section>
+      <section class="card"><div class="card-h"><b>자동 손절</b></div>
+        <label class="field sw"><span>자동 손절 켜기</span><input type="checkbox" id="f-sl" ${a.autoSl ? 'checked' : ''}></label>
+        ${num('f-slafter', '몇 차 진입 뒤부터', a.slAfterStage, 1, 4, 1, '차')}
+        ${num('f-sldist', '청산가까지 거리의', a.slDistPct, 10, 98, 1, '% 지점')}
+      </section>
+      <section class="card"><div class="card-h"><b>프로 모드</b><span class="dim">시장 날씨 따라</span></div>
+        <label class="field sw"><span>프로 모드 켜기</span><input type="checkbox" id="f-pro" ${p.on ? 'checked' : ''}></label>
+        ${num('f-wc', '☀️ 맑음 배율', p.levByWeather.clear, 1, 100, 1, '배')}
+        ${num('f-wy', '⛅ 흐림 배율', p.levByWeather.cloudy, 1, 100, 1, '배')}
+        ${num('f-ws', '⛈️ 폭풍 배율', p.levByWeather.storm, 1, 100, 1, '배')}
+        ${num('f-cut', '폭풍 때 1차 비중 줄이기', p.stormFirstCut, 0, 90, 5, '%')}
+        <p class="dim">날씨 = 5분봉 변동성(ATR)이 최근 이력에서 하위 50%면 맑음, 80% 넘으면 폭풍.</p>
+      </section>
+      <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>`;
+    let syms = [...a.symbols];
+    el.onclick = async (e) => {
+      const c = e.target.closest('[data-sym]');
+      if (c) {
+        const s = c.dataset.sym;
+        if (syms.includes(s)) syms = syms.filter((x) => x !== s);
+        else if (syms.length < a.maxSymbols) syms.push(s);
+        else { toast(`종목은 최대 ${a.maxSymbols}개예요`, true); return; }
+        c.classList.toggle('on', syms.includes(s));
+        return;
+      }
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      if (b.dataset.act === 'defaults') { S.settings = merge(null); await saveSettings(); RENDER.auto(); toast('기본값으로 돌렸어요'); return; }
+      if (b.dataset.act !== 'save') return;
+      if (!syms.length) { toast('종목을 하나 이상 고르세요', true); return; }
+      const n = (id, min, max) => {
+        const v = Number($(`#${id}`).value);
+        if (!Number.isFinite(v)) throw new Error('숫자를 확인하세요');
+        return Math.min(max, Math.max(min, v));
+      };
+      try {
+        const dca = a.dca.map((d) => ({ ...d }));
+        el.querySelectorAll('[data-dca]').forEach((inp) => {
+          const d = dca[Number(inp.dataset.dca)];
+          d[inp.dataset.k] = inp.dataset.k === 'cond' ? inp.value : Math.min(100, Math.max(0, Number(inp.value) || 0));
+        });
+        S.settings = {
+          auto: {
+            ...a, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
+            maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
+            autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
+            dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
+          },
+          pro: { on: $('#f-pro').checked, levByWeather: { clear: n('f-wc', 1, 100), cloudy: n('f-wy', 1, 100), storm: n('f-ws', 1, 100) }, stormFirstCut: n('f-cut', 0, 90) },
+        };
+        await saveSettings();
+        toast(S.run && S.run.on ? '저장했어요 — 다음 판단부터 적용돼요' : '저장했어요');
+      } catch (err) { toast(err.message, true); }
+    };
+  },
+
+  async history() {
+    const el = screenBody('history');
+    el.innerHTML = '<section class="card"><div class="card-h"><b>종료된 매매</b><span class="dim">바이비트 기록</span></div><div id="closed">불러오는 중…</div></section><section class="card"><div class="card-h"><b>앱 기록</b></div><div id="applog"></div></section>';
+    const lg = $('#applog');
+    lg.innerHTML = S.logs.length ? '' : '<p class="dim">아직 기록이 없어요</p>';
+    S.logs.slice(0, 120).forEach((l) => {
+      const d = document.createElement('div');
+      d.className = `logrow k-${l.kind}`;
+      d.innerHTML = '<small></small><span></span>';
+      d.querySelector('small').textContent = new Date(l.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      d.querySelector('span').textContent = l.text;
+      lg.appendChild(d);
+    });
+    const box = $('#closed');
+    if (!S.client) { box.innerHTML = '<p class="dim">키를 연결하면 보여요</p>'; return; }
+    try {
+      const list = await S.client.closedPnl(50);
+      const sum = list.reduce((s, x) => s + x.pnl, 0);
+      const wins = list.filter((x) => x.pnl > 0).length;
+      box.innerHTML = list.length ? `<p class="sum">최근 ${list.length}건 · 승 ${wins} 패 ${list.length - wins} · 합계 <b class="${sum >= 0 ? 'up' : 'down'}">${signed(sum)} USDT</b></p>
+        ${list.map((x) => `<div class="hrow"><span>${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배</span>
+          <span class="dim">${fmtPrice(x.entry)} → ${fmtPrice(x.exit)}</span>
+          <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)}</b>
+          <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>';
+    } catch (e) { box.textContent = bybit.explain(e); }
+  },
+
+  install() {
+    const el = screenBody('install');
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    el.innerHTML = `<section class="card guide"><div class="card-h"><b>${ios ? '아이폰 (사파리)' : '안드로이드 (크롬)'}</b></div><ol>
+      ${ios ? '<li>사파리에서 이 주소를 열어요.</li><li>아래 가운데 <b>공유 버튼(□↑)</b>을 눌러요.</li><li><b>홈 화면에 추가</b> → <b>추가</b>.</li><li>홈 화면의 바이트데스크 아이콘으로 열어요.</li>'
+        : '<li>크롬에서 이 주소를 열어요.</li><li>오른쪽 위 <b>⋮</b> → <b>앱 설치</b>(또는 홈 화면에 추가).</li><li>홈 화면 아이콘으로 열어요.</li>'}
+      </ol>${deferredInstall ? '<button type="button" class="btn primary" data-act="inst">지금 설치</button>' : ''}</section>`;
+    el.onclick = async (e) => {
+      if (e.target.closest('[data-act="inst"]') && deferredInstall) { deferredInstall.prompt(); deferredInstall = null; }
+    };
+  },
+};
+
+// ── 설치 배너·서비스워커 ──────────────────────────────────────
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; });
+function installBanner() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone || store.lsGet('ibClosed', false)) return;
+  const b = $('#install-banner');
+  b.hidden = false;
+  $('#ib-go').onclick = () => { b.hidden = true; go('install'); };
+  $('#ib-close').onclick = () => { b.hidden = true; store.lsSet('ibClosed', true); };
+}
+
+function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const ask = (w) => {
+      const t = $('#update-toast');
+      t.hidden = false;
+      $('#update-apply').onclick = () => {
+        if (S.run && S.run.on) { toast('오토 모드 중에는 업데이트를 미뤄요', true); return; }
+        w.postMessage('skip');
+      };
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); });
+    });
+    setInterval(() => reg.update().catch(() => {}), 30 * 60e3);
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+}
+
+// ── 시작 ──────────────────────────────────────────────────────
+async function boot() {
+  document.querySelectorAll('.back-btn').forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go(ui.mode)); });
+  document.querySelectorAll('.mode-btn').forEach((b) => { b.onclick = () => go(b.dataset.mode); });
+  $('#settings-btn').onclick = () => go('settings');
+  window.addEventListener('hashchange', route);
+
+  await loadSaved();
+  const key = await bybit.loadKey();
+  S.env = key ? key.env : 'live';
+  route();
+  renderStrip();
+  await setKey(key);
+
+  on((what) => {
+    renderStrip();
+    if (what === 'log' || what === 'bars' || what === 'ticker' || what === 'account' || what === 'run') updateOffice();
+    if (!$('#panel-trade').hidden) {
+      if (what === 'ticker') { renderPxHead(); }
+      else if (what === 'bars') { renderPxHead(); drawChart(); }
+      else if (what === 'account' || what === 'run') {
+        const focused = document.activeElement && document.activeElement.id === 'slin';
+        if (!focused) renderTrade();
+      }
+    }
+  });
+
+  engine.init({ refresh });
+  setInterval(refresh, 10000);
+  setInterval(() => { if (!$('#panel-trade').hidden && S.run && S.run.on) renderAuto(); }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { COINS.forEach(loadBars); refresh(); }
+  });
+  installBanner();
+  registerSW();
+  route();
+}
+
+boot();
