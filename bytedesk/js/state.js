@@ -47,3 +47,13 @@ export const posOf = (sym) => S.positions.find((p) => p.symbol === sym) || null;
 // 금액 단위 — 모의 투자 돈에는 (모의)
 export const unit = () => (S.mode === 'paper' ? 'USDT(모의)' : 'USDT');
 export const modeName = () => (S.mode === 'paper' ? '모의 투자' : '실전');
+
+// 포지션 실시간 손익 — 10초마다 오는 계좌 값 사이에도 현재가로 바로 계산
+export function livePnl(p) {
+  const t = S.tickers[p.symbol];
+  const mark = (t && t.last) || p.mark || p.avg;
+  const dir = p.side === 'long' ? 1 : -1;
+  const upl = (mark - p.avg) * p.size * dir;
+  const im = p.im || (p.size * p.avg) / (p.lev || 1);
+  return { mark, upl, roe: im ? (upl / im) * 100 : 0, move: ((mark / p.avg) - 1) * 100 * dir };
+}

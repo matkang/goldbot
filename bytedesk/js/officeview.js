@@ -1,5 +1,5 @@
 // 사무실 탭 화면: 픽셀 사무실 + 회의(분석) 재생 + 판정 카드 + 회의 콘솔 + 신호 결과 + 시세 띠
-import { S, log, posOf, unit } from './state.js';
+import { S, log, posOf, unit, livePnl } from './state.js';
 import { createOffice, STAFF, TEAMS, portrait } from './office.js';
 import { meeting } from './analysis.js';
 import { COINS, short, staffLines } from './strategy.js';
@@ -17,6 +17,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history })
     </div>
     <div id="office-root"></div>
     <section class="vboard" id="verdict"></section>
+    <section class="posbar" id="posbar" hidden></section>
     <section class="pcard console">
       <div class="pc-h"><b>◆ 회의 콘솔 ◆</b>
         <span class="ptabs"><button type="button" class="on" data-f="all">전체</button><button type="button" data-f="talk">발언</button><button type="button" data-f="log">기록</button></span></div>
@@ -182,7 +183,26 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history })
     if (el.dataset.v !== items) { el.dataset.v = items; el.innerHTML = items + items; }
   }
 
+  // 보유 포지션 실시간 수익률
+  function renderPosbar() {
+    const el = root.querySelector('#posbar');
+    const ps = S.positions;
+    if (!ps.length) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = `<div class="pb-h">◆ 보유 포지션 ${S.mode === 'paper' ? '(모의)' : '(실전)'} ◆</div>` + ps.map((p) => {
+      const lp = livePnl(p);
+      return `<button type="button" class="pb-row" data-sym="${p.symbol}"><span class="pb-s ${p.side}">${short(p.symbol)} ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</span>
+        <b class="${lp.roe >= 0 ? 'up' : 'down'}">${lp.roe >= 0 ? '+' : ''}${lp.roe.toFixed(2)}%</b>
+        <span class="${lp.upl >= 0 ? 'up' : 'down'}">${lp.upl >= 0 ? '+' : ''}${lp.upl.toFixed(2)} ${unit()}</span></button>`;
+    }).join('');
+  }
+  root.querySelector('#posbar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sym]');
+    if (b && !running) { setSym(b.dataset.sym); render(); }
+  });
+
   function updateLive() {
+    renderPosbar();
     const sym = getSym();
     const a = S.analysis[sym];
     const t = S.tickers[sym] || {};

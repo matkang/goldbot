@@ -1,4 +1,4 @@
-import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName } from './state.js';
+import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl } from './state.js';
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -362,11 +362,13 @@ function renderTrade() {
   renderBal();
   $('#coins').innerHTML = COINS.map((c) => {
     const p = posOf(c);
-    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i>` : ''}</button>`;
+    const r = p ? livePnl(p).roe : 0;
+    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : ''}</button>`;
   }).join('');
   renderPxHead();
   drawChart();
   renderPos();
+  updateRoe();
   renderOrder();
   renderAuto();
   renderOthers();
@@ -432,18 +434,29 @@ async function drawChart() {
   chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf });
 }
 
+function updateRoe() {
+  const el = $('#roebig');
+  const p = posOf(ui.sym);
+  if (!el || !p) return;
+  const lp = livePnl(p);
+  el.className = `roe-big ${lp.roe >= 0 ? 'up' : 'down'}`;
+  el.innerHTML = `<b>${signed(lp.roe, 2)}%</b><span>${signed(lp.upl)} ${unit()}</span><small>증거금 대비 수익률 · 가격 ${signed(lp.move, 2)}%</small>`;
+  const m = $('#pmark');
+  if (m) m.textContent = fmtPrice(lp.mark);
+}
+
 function renderPos() {
   const el = $('#poscard');
   const p = posOf(ui.sym);
   if (!p) { el.innerHTML = ''; return; }
-  const roe = p.im ? (p.upl / p.im) * 100 : 0;
+  const lp = livePnl(p);
   const mine = S.run && S.run.trades && S.run.trades[ui.sym];
   el.innerHTML = `<section class="card pos ${p.side}">
-    <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">오토 ${mine.stage}차</span>` : '<span class="tag dim">직접</span>'}
-      <span class="pnl ${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)} ${unit()} (${signed(roe, 1)}%)</span></div>
+    <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">오토 ${mine.stage}차</span>` : '<span class="tag dim">직접</span>'}</div>
+    <div class="roe-big" id="roebig"></div>
     <div class="grid4">
       <div><small>수량</small>${p.size}</div><div><small>평단</small>${fmtPrice(p.avg)}</div>
-      <div><small>증거금</small>${money(p.im)}</div><div><small>표시가</small>${fmtPrice(p.mark)}</div>
+      <div><small>증거금</small>${money(p.im)}</div><div><small>현재가</small><span id="pmark">${fmtPrice(lp.mark)}</span></div>
       <div><small>익절</small>${p.tp ? fmtPrice(p.tp) : '없음'}</div><div><small>손절</small>${p.sl ? fmtPrice(p.sl) : '없음'}</div>
       <div><small>청산가</small>${p.liq ? fmtPrice(p.liq) : '-'}</div><div></div>
     </div>
@@ -517,7 +530,7 @@ function renderOthers() {
   const el = $('#others');
   const others = S.positions.filter((p) => p.symbol !== ui.sym);
   el.innerHTML = others.length ? `<section class="card"><div class="card-h"><b>다른 포지션</b></div>
-    ${others.map((p) => `<button type="button" class="other" data-sym2="${esc(p.symbol)}"><b>${esc(short(p.symbol))}</b> ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배 <span class="${p.upl >= 0 ? 'up' : 'down'}">${signed(p.upl)}</span></button>`).join('')}</section>` : '';
+    ${others.map((p) => `<button type="button" class="other" data-sym2="${esc(p.symbol)}"><b>${esc(short(p.symbol))}</b> ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배 <span class="${livePnl(p).roe >= 0 ? 'up' : 'down'}">${signed(livePnl(p).roe, 1)}% · ${signed(livePnl(p).upl)}</span></button>`).join('')}</section>` : '';
 }
 
 function onTradeInput(e) {
@@ -897,7 +910,10 @@ async function boot() {
     renderStrip();
     updateOffice(what);
     if (!$('#panel-trade').hidden) {
-      if (what === 'ticker') { renderPxHead(); if (ui.tf !== '5') drawChart(); }
+      if (what === 'ticker') {
+        renderPxHead(); updateRoe(); if (ui.tf !== '5') drawChart();
+        document.querySelectorAll('[data-roe]').forEach((e) => { const p = posOf(e.dataset.roe); if (!p) return; const r = livePnl(p).roe; e.textContent = `${signed(r, 1)}%`; e.className = `croe ${r >= 0 ? 'up' : 'down'}`; });
+      }
       else if (what === 'log') { renderTools(); }
       else if (what === 'bars') { renderPxHead(); drawChart(); }
       else if (what === 'account' || what === 'run' || what === 'mode') {
