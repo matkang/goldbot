@@ -5,13 +5,15 @@ import { explain, roundStep } from './bybit.js';
 import { analyze, entryPlan, tpPrice, autoSlPrice, dcaDue, short } from './strategy.js';
 
 let refreshFn = async () => {};
+let meetingFn = null;
 let lockRelease = null;
 let wake = null;
 const chains = {};
 let timer = null;
 
-export function init({ refresh }) {
+export function init({ refresh, meetingFor }) {
   refreshFn = refresh;
+  meetingFn = meetingFor || null;
   if (S.run && S.run.on) resume();
 }
 
@@ -145,7 +147,12 @@ async function step(sym) {
 
   // 새 진입
   if (Date.now() > S.run.until || S.run.count + Object.keys(S.run.trades).length >= S.run.maxTrades) return;
-  const sig = an.signal;
+  let sig = an.signal;
+  if (cfg.source === 'office' && meetingFn) {
+    const m = await meetingFn(sym);
+    sig = m && m.final !== 'flat' ? { side: m.final, strength: m.conf >= 75 ? 'strong' : 'weak', price: an.price } : null;
+    if (m) log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+  }
   if (!sig) return;
   if (cfg.skipWeak && sig.strength === 'weak') { log('info', sym, `${short(sym)} 약한 신호 건너뜀`); return; }
   const tk = S.tickers[sym];

@@ -6,6 +6,7 @@ export const short = (s) => s.replace(/USDT$/, '');
 
 export const DEFAULTS = Object.freeze({
   auto: {
+    source: 'rule',  // 'rule' = RSI+밴드 진입 규칙, 'office' = 사무실 회의 판정
     symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
     maxSymbols: 3,
     lev: 20,          // 배율

@@ -4,10 +4,11 @@ import * as bybit from './bybit.js';
 import * as engine from './engine.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
-import { createChart, fmtPrice } from './chart.js';
-import { createOffice } from './office.js';
+import { createChart, fmtPrice, LINES } from './chart.js';
+import { createOfficeView } from './officeview.js';
+import { meeting } from './analysis.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -23,7 +24,10 @@ const ui = {
   busy: false,
 };
 let chart = null;
-let office = null;
+let officeView = null;
+const tfCache = {};
+ui.tf = store.lsGet('tf', '5');
+ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
 let pub = null;
 let priv = null;
 
@@ -204,38 +208,37 @@ function renderStrip() {
 }
 
 // ── 사무실 ────────────────────────────────────────────────────
-function renderOffice() {
-  const root = $('#panel-office');
-  if (!office) {
-    root.innerHTML = '<div class="office-coins coin-row"></div><div id="office-root"></div>';
-    office = createOffice($('#office-root'));
-  }
-  const row = $('.office-coins', root);
-  row.innerHTML = COINS.map((c) => `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}</button>`).join('');
-  row.onclick = (e) => { const b = e.target.closest('[data-sym]'); if (b) { ui.sym = b.dataset.sym; store.lsSet('sym', ui.sym); renderOffice(); } };
-  updateOffice();
+// 15분·1시간봉: REST로 받아 1분 캐시(닫힌 봉만)
+async function tfBars(sym, tf) {
+  if (tf === '5') return S.bars[sym] || [];
+  const k = `${sym}:${tf}`;
+  const c = tfCache[k];
+  if (c && Date.now() - c.at < 60e3) return c.bars;
+  const bars = await S.market.klines(sym, tf, 300);
+  const closed = bars.slice(0, -1);
+  tfCache[k] = { at: Date.now(), bars: closed, live: bars[bars.length - 1] };
+  return closed;
 }
 
-function updateOffice() {
-  if (!office || $('#panel-office').hidden) return;
-  const a = S.analysis[ui.sym];
-  const L = staffLines(ui.sym, a);
-  const t = S.tickers[ui.sym] || {};
-  const run = S.run && S.run.on;
-  const p = posOf(ui.sym);
-  let tradeLine = run ? `오토 모드 중 · ${S.run.count}/${S.run.maxTrades}회 · ${S.run.symbols.map(short).join('·')} 감시` : '대기 중 — 트레이딩 탭에서 오토 모드를 켜면 일할게요';
-  if (L.signal) tradeLine = L.signal;
-  if (p) tradeLine = `${short(ui.sym)} ${p.side === 'long' ? '롱' : '숏'} 보유 · 손익 ${signed(p.upl)} USDT`;
-  office.update({
-    weatherTier: a ? a.weather.tier : 'cloudy',
-    sym: short(ui.sym),
-    price: t.last ? fmtPrice(t.last) : '',
-    up: (t.pct || 0) >= 0,
-    running: run,
-    mood: a ? { chart: a.rsi < 35 ? 1 : a.rsi > 65 ? -1 : 0, trend: a.trend === 'up' ? 1 : -1, risk: a.weather.tier === 'storm' ? -1 : a.weather.tier === 'clear' ? 1 : 0, trade: p ? (p.upl >= 0 ? 1 : -1) : 0 } : null,
-    staff: { chart: L.chart, trend: L.trend, risk: L.risk, trade: tradeLine },
-    feedItems: S.logs.slice(0, 8),
-  });
+async function meetingFor(sym) {
+  const [b15, b60] = await Promise.all([tfBars(sym, '15'), tfBars(sym, '60')]);
+  return meeting(sym, { b5: S.bars[sym], b15, b60 }, S.settings.auto);
+}
+
+function renderOffice() {
+  if (!officeView) {
+    officeView = createOfficeView($('#panel-office'), {
+      getSym: () => ui.sym,
+      setSym: (x) => { ui.sym = x; store.lsSet('sym', x); },
+      tfBars,
+    });
+  }
+  officeView.render();
+}
+
+function updateOffice(what) {
+  if (!officeView || $('#panel-office').hidden) return;
+  officeView.update(what);
 }
 
 // ── 트레이딩 ──────────────────────────────────────────────────
@@ -246,7 +249,9 @@ function renderTrade() {
     root.innerHTML = `
       <div class="coin-row" id="coins"></div>
       <div class="px-head" id="pxhead"></div>
-      <div class="chart-box"><canvas id="chart"></canvas></div>
+      <div class="chart-tools"><div class="ptabs tf" id="tfs"></div><div class="ind-row" id="inds"></div></div>
+      <div class="chart-box ${ui.ind.rsi ? 'tall' : ''}" id="chartbox"><canvas id="chart"></canvas></div>
+      <div id="verdictmini"></div>
       <div id="poscard"></div>
       <div id="ordercard"></div>
       <div id="autocard"></div>
@@ -261,7 +266,21 @@ function renderTrade() {
     };
     root.addEventListener('click', onTradeClick);
     root.addEventListener('input', onTradeInput);
+    $('#tfs').onclick = (e) => {
+      const b = e.target.closest('[data-tf]');
+      if (!b) return;
+      ui.tf = b.dataset.tf; store.lsSet('tf', ui.tf); renderTools(); drawChart();
+    };
+    $('#inds').onclick = (e) => {
+      const b = e.target.closest('[data-ind]');
+      if (!b) return;
+      ui.ind = { ...ui.ind, [b.dataset.ind]: !ui.ind[b.dataset.ind] };
+      store.lsSet('ind', ui.ind);
+      $('#chartbox').classList.toggle('tall', !!ui.ind.rsi);
+      renderTools(); drawChart();
+    };
   }
+  renderTools();
   $('#coins').innerHTML = COINS.map((c) => {
     const p = posOf(c);
     return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i>` : ''}</button>`;
@@ -287,12 +306,37 @@ function renderPxHead() {
     ${a ? `<span class="rsi">RSI ${a.rsi.toFixed(0)}</span>` : ''}`;
 }
 
-function drawChart() {
+function renderTools() {
+  $('#tfs').innerHTML = [['5', '5m'], ['15', '15m'], ['60', '1H']].map(([v, l]) => `<button type="button" class="${ui.tf === v ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
+  const inds = [...Object.entries(LINES).map(([k, v]) => [k, v.name]), ['bb', '볼린저'], ['vol', '거래량'], ['rsi', 'RSI']];
+  $('#inds').innerHTML = inds.map(([k, n]) => `<button type="button" class="ind ${ui.ind[k] ? 'on' : ''}" data-ind="${k}">${n}</button>`).join('');
+  const m = officeView && officeView.lastMeeting(ui.sym);
+  const vm = $('#verdictmini');
+  vm.innerHTML = m ? `<div class="vmini v-${m.final}"><b>${m.final === 'flat' ? '관망' : m.final.toUpperCase()}</b><span>${esc(m.planText || m.summary)}</span></div>` : '';
+}
+
+async function drawChart() {
   if (!chart || $('#panel-trade').hidden) return;
-  const bars = (S.bars[ui.sym] || []).slice();
-  const live = S.live[ui.sym];
-  if (live) bars.push(live);
-  chart.set(bars, posOf(ui.sym));
+  const sym = ui.sym;
+  let bars;
+  if (ui.tf === '5') {
+    bars = (S.bars[sym] || []).slice();
+    const live = S.live[sym];
+    if (live) bars.push(live);
+  } else {
+    try {
+      bars = (await tfBars(sym, ui.tf)).slice();
+      const c = tfCache[`${sym}:${ui.tf}`];
+      if (c && c.live) {
+        const lv = { ...c.live };
+        const tk = S.tickers[sym];
+        if (tk && tk.last) { lv.c = tk.last; lv.h = Math.max(lv.h, tk.last); lv.l = Math.min(lv.l, tk.last); }
+        bars.push(lv);
+      }
+    } catch { bars = []; }
+    if (sym !== ui.sym) return;
+  }
+  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf });
 }
 
 function renderPos() {
@@ -373,7 +417,7 @@ function renderAuto() {
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
-  el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">지표 신호</span></div>${body}</section>`;
+  el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">${S.settings.auto.source === 'office' ? '회의 판정' : '지표 신호'}</span></div>${body}</section>`;
 }
 
 function renderOthers() {
@@ -470,7 +514,7 @@ const RENDER = {
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
       <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
-    </nav><p class="dim center">바이트데스크 v${VERSION} · 이 앱은 투자 조언이 아니에요</p>`;
+    </nav><p class="dim center">바이트데스크 v${VERSION} · 이 앱은 투자 조언이 아니에요<br>글꼴: 갈무리(Galmuri, SIL OFL 1.1)</p>`;
     el.onclick = async (e) => {
       const g = e.target.closest('[data-go]');
       if (g) { go(g.dataset.go); return; }
@@ -573,6 +617,9 @@ const RENDER = {
     el.innerHTML = `
       <section class="card"><div class="card-h"><b>종목</b><span class="dim">최대 ${a.maxSymbols}개</span></div>
         <div class="chips" id="symchips">${COINS.map((c) => `<button type="button" class="chip ${a.symbols.includes(c) ? 'on' : ''}" data-sym="${c}">${short(c)}</button>`).join('')}</div></section>
+      <section class="card"><div class="card-h"><b>진입 신호</b></div>
+        <div class="seg" id="srcseg"><button type="button" data-src="rule" class="${a.source !== 'office' ? 'on' : ''}">진입 규칙(RSI+밴드)</button><button type="button" data-src="office" class="${a.source === 'office' ? 'on' : ''}">사무실 회의 판정</button></div>
+        <p class="dim">회의 판정은 5분봉이 닫힐 때마다 회의를 열어 롱/숏 승인이 나면 진입해요(관망이면 쉼).</p></section>
       <section class="card"><div class="card-h"><b>기본</b></div>
         ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
         ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
@@ -607,7 +654,10 @@ const RENDER = {
       </section>
       <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>`;
     let syms = [...a.symbols];
+    let src = a.source === 'office' ? 'office' : 'rule';
     el.onclick = async (e) => {
+      const sb = e.target.closest('[data-src]');
+      if (sb) { src = sb.dataset.src; el.querySelectorAll('[data-src]').forEach((x) => x.classList.toggle('on', x === sb)); return; }
       const c = e.target.closest('[data-sym]');
       if (c) {
         const s = c.dataset.sym;
@@ -635,7 +685,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
+            ...a, source: src, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
@@ -738,9 +788,10 @@ async function boot() {
 
   on((what) => {
     renderStrip();
-    if (what === 'log' || what === 'bars' || what === 'ticker' || what === 'account' || what === 'run') updateOffice();
+    updateOffice(what);
     if (!$('#panel-trade').hidden) {
-      if (what === 'ticker') { renderPxHead(); }
+      if (what === 'ticker') { renderPxHead(); if (ui.tf !== '5') drawChart(); }
+      else if (what === 'log') { renderTools(); }
       else if (what === 'bars') { renderPxHead(); drawChart(); }
       else if (what === 'account' || what === 'run') {
         const focused = document.activeElement && document.activeElement.id === 'slin';
@@ -749,7 +800,7 @@ async function boot() {
     }
   });
 
-  engine.init({ refresh });
+  engine.init({ refresh, meetingFor });
   setInterval(refresh, 10000);
   setInterval(() => { if (!$('#panel-trade').hidden && S.run && S.run.on) renderAuto(); }, 30000);
   document.addEventListener('visibilitychange', () => {
