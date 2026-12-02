@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.2';
+const VERSION = '1.5.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -301,6 +301,16 @@ async function meetingFor(sym) {
   return meeting(sym, await meetingData(sym), S.settings.auto);
 }
 
+// 판정의 손절·목표를 '지금 가격' 기준으로 다시 맞춤(같은 % 거리 유지). 판정 뒤 가격이 움직여도 진입 가능
+function anchorPlan(m) {
+  const t = S.tickers[m.sym];
+  const px = (t && t.last) || m.plan.entry;
+  const slPct = Math.abs(m.plan.sl / m.plan.entry - 1);
+  const tpPct = Math.abs(m.plan.tp / m.plan.entry - 1);
+  const dir = m.final === 'long' ? 1 : -1;
+  return { px, sl: px * (1 - dir * slPct), tp: px * (1 + dir * tpPct), moved: ((px / m.plan.entry) - 1) * 100 * dir, slPct: slPct * 100 };
+}
+
 // 회의 판정이 롱/숏이면 바로 자동 진입(설정: 끔 / 모의만 / 모의+실전)
 async function followVerdict(m) {
   const mode = S.settings.auto.follow || 'paper';
@@ -311,8 +321,15 @@ async function followVerdict(m) {
   if (S.run && S.run.on && S.run.trades && S.run.trades[sym]) return;
   const a = S.settings.auto;
   const lev = S.settings.pro.on ? (S.settings.pro.levByWeather[m.weather] || a.lev) : a.lev;
+  const ap = anchorPlan(m);
+  // 판정 뒤 가격이 손절 거리의 절반 넘게 불리하게 움직였으면 판정이 낡은 것 — 진입하지 않음
+  if (ap.moved < -ap.slPct / 2) {
+    toast(`${short(sym)} 판정 뒤 가격이 ${ap.moved.toFixed(2)}% 불리하게 움직여서 자동 진입을 건너뛰었어요`, true);
+    log('info', sym, `${short(sym)} 판정 뒤 가격이 불리하게 움직여 자동 진입 건너뜀(${ap.moved.toFixed(2)}%)`);
+    return;
+  }
   try {
-    await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: m.plan.tp, slPrice: m.plan.sl });
+    await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: ap.tp, slPrice: ap.sl });
     toast(`판정대로 자동 진입했어요 — ${short(sym)} ${m.final === 'long' ? '롱' : '숏'}${S.mode === 'paper' ? ' (모의)' : ''}`);
     await refresh();
   } catch (e) {
@@ -489,7 +506,7 @@ function renderPosBox() {
     const fm = S.settings.auto.follow || 'paper';
     const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
     extra = autoOn ? '' : `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
-      <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 가격 그대로 걸려요</p>`;
+      <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 % 거리 그대로 지금 가격 기준으로 걸려요</p>`;
     if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
   vm.innerHTML = `<div class="pbox v-${d.side}"><div class="pbox-h"><b class="pbox-side">${d.side === 'long' ? 'LONG' : 'SHORT'}</b><span>${esc(d.label)}${Number.isFinite(d.mv) ? ` · 판정가 대비 <b id="pbmv">${signed(d.mv, 2)}%</b>` : ''}</span></div>
@@ -687,10 +704,10 @@ async function onTradeClick(e) {
       if (!S.client) { go('keys'); return; }
       const ok = await confirmSheet(`${short(ui.sym)} 판정대로 ${m.final === 'long' ? '롱' : '숏'} 진입`, [
         `증거금: 사용 가능 잔고의 ${ui.pct}% · ${ui.lev}배`,
-        `손절 ${fmtPrice(m.plan.sl)} · 목표 ${fmtPrice(m.plan.tp)} (판정 가격)`,
+        `손절 ${fmtPrice(anchorPlan(m).sl)} · 목표 ${fmtPrice(anchorPlan(m).tp)} (판정 거리 그대로, 지금 가격 기준)`,
         S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요.' : '실전 바이비트 계정에서 실제 돈으로 체결돼요.',
       ], '진입하기');
-      if (ok) guard(() => act.openManual({ sym: ui.sym, side: m.final, pct: ui.pct, lev: ui.lev, tpPrice: m.plan.tp, slPrice: m.plan.sl }), '판정대로 진입했어요');
+      if (ok) { const ap = anchorPlan(m); guard(() => act.openManual({ sym: ui.sym, side: m.final, pct: ui.pct, lev: ui.lev, tpPrice: ap.tp, slPrice: ap.sl }), '판정대로 진입했어요'); }
       break;
     }
     case 'tp': guard(() => act.setTpPct({ sym: ui.sym, tpPct: v }), v ? '익절을 걸었어요' : '익절을 없앴어요'); break;

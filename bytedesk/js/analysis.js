@@ -107,14 +107,14 @@ function sentiment(ratio, fng) {
   return { score, pts, text: pts.map((p) => p.t).join(', ') };
 }
 
-function scalpPlan(b15, bias) {
+function scalpPlan(b15, bias, livePx) {
   const c = b15.map((b) => b.c);
   const m20 = sma(c, 20);
   const a15 = last(atr(b15, 14));
   const box = b15.slice(-20);
   const hi = Math.max(...box.map((b) => b.h));
   const lo = Math.min(...box.map((b) => b.l));
-  const price = last(c);
+  const price = livePx || last(c); // 지금 가격 기준(닫힌 15분봉 종가는 최대 15분 전 값이라)
   const dev = ((price / last(m20)) - 1) * 100;
   const pos = (price - lo) / (hi - lo || 1);
   let side = bias;
@@ -175,7 +175,7 @@ export function meeting(sym, d, cfg) {
   let total = tech.score * 1.2 + fund.score * 0.8 + iss.score * 0.6 + sent.score * 0.6 + clamp(debate, -3, 3) * 0.5;
   if (rule && rule.signal) total += rule.signal.side === 'long' ? 1.5 : -1.5;
   const bias = total >= 1.5 ? 'long' : total <= -1.5 ? 'short' : 'flat';
-  const plan = scalpPlan(b15, bias);
+  const plan = scalpPlan(b15, bias, tk.last);
   steps.push({ id: 'scalp', section: '스캘핑 데스크', tag: plan.side === 'flat' ? 'HOLD' : plan.side.toUpperCase(), text: plan.text });
   const g = guardCheck(plan, lev);
   steps.push({ id: 'guard', tag: g.ok ? 'OK' : 'WARN', text: g.text });
@@ -210,7 +210,7 @@ export function meeting(sym, d, cfg) {
 
   const pf = final === 'flat' ? null : { entry: plan.price, sl: plan.sl, tp: plan.tp };
   return {
-    sym, at: last(b5).t, price: last(b5).c, steps, final, conf: final === 'flat' ? 0 : conf, plan: pf, weather: wx.tier,
+    sym, at: last(b5).t, price: tk.last || last(b5).c, decidedAt: Date.now(), steps, final, conf: final === 'flat' ? 0 : conf, plan: pf, weather: wx.tier,
     summary: final === 'flat' ? '관망 — 지금은 기다립니다.' : `${final.toUpperCase()} — 지금은 ${final === 'long' ? '오르는' : '내리는'} 쪽으로 봅니다.`,
     planText: pf ? `진입 ${fmt(pf.entry)} · 손절 ${fmt(pf.sl)} · 목표 ${fmt(pf.tp)}` : '',
   };

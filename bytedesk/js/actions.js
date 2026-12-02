@@ -28,8 +28,8 @@ export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, sl
   const tp = tpAt ? roundStep(tpAt, inst.tick) : (tpPct ? roundStep(tpPrice(px, side, lev, tpPct), inst.tick) : undefined);
   const sl = slAt ? roundStep(slAt, inst.tick) : undefined;
   const dir = side === 'long' ? 1 : -1;
-  if (tp && (Number(tp) - px) * dir <= 0) throw new Error('목표가가 이미 지나갔어요 — 회의를 다시 열어주세요');
-  if (sl && (px - Number(sl)) * dir <= 0) throw new Error('손절가가 이미 지나갔어요 — 회의를 다시 열어주세요');
+  if (tp && (Number(tp) - px) * dir <= 0) throw new Error('지금 가격이 이미 목표가를 넘었어요 — 회의를 다시 열어주세요');
+  if (sl && (px - Number(sl)) * dir <= 0) throw new Error('지금 가격이 이미 손절가를 넘었어요 — 회의를 다시 열어주세요');
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl });
   log('open', sym, `[${slAt ? '판정' : '수동'}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}${sl ? ` · 손절 ${sl}` : ''}`);
 }
