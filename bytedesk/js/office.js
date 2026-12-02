@@ -266,18 +266,20 @@ export function createOffice(root) {
     ctx.restore();
   }
 
+  // 사무실이 화면에 보일 때만 그림(트레이딩 탭·설정 화면에선 멈춰서 배터리 절약)
   let raf = 0;
+  let idle = 0;
   function tick() {
+    raf = 0;
+    if (wrap.offsetParent === null) { idle = setTimeout(tick, 700); return; }
     frame += 1;
     drawRoom();
     STAFF.forEach(drawStaff);
     raf = requestAnimationFrame(tick);
   }
-  raf = requestAnimationFrame(tick);
-  document.addEventListener('visibilitychange', () => {
-    cancelAnimationFrame(raf);
-    if (!document.hidden) raf = requestAnimationFrame(tick);
-  });
+  const kick = () => { cancelAnimationFrame(raf); clearTimeout(idle); if (!document.hidden) tick(); };
+  kick();
+  document.addEventListener('visibilitychange', kick);
 
   const timers = new Map();
   function say(id, text, ms = 5000) {

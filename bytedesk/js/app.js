@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.3';
+const VERSION = '1.5.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1024,7 +1024,7 @@ async function checkUpdate() {
   const sub = $('#updsub');
   if (sub) sub.textContent = '확인 중…';
   try {
-    if (swReg) await swReg.update().catch(() => {});
+    if (swReg && swReg.update) await swReg.update().catch(() => {});
     const r = await fetch(`./js/app.js?v=${Date.now()}`, { cache: 'no-store' });
     const remote = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
     const waiting = swReg && (swReg.waiting || swReg.installing);
@@ -1047,8 +1047,8 @@ async function checkUpdate() {
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
-    swReg = reg;
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    swReg = reg || null;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && reg && reg.update) reg.update().catch(() => {}); });
     const ask = (w) => {
       const t = $('#update-toast');
       t.hidden = false;
@@ -1111,7 +1111,9 @@ async function boot() {
   setInterval(refresh, 10000);
   setInterval(() => { if (!$('#panel-trade').hidden && S.run && S.run.on) renderAuto(); }, 30000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { COINS.forEach(loadBars); refresh(); }
+    if (document.visibilityState === 'visible') {
+      Promise.all(COINS.map(loadBars)).then(async () => { await refresh(); engine.catchUp(); });
+    }
   });
   installBanner();
   registerSW();

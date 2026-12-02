@@ -49,6 +49,12 @@ export async function start(opts) {
   if (!S.client) throw new Error('먼저 바이비트 키를 연결하세요');
   if (!(await grabLock())) throw new Error('다른 탭에서 이미 오토 모드가 돌고 있어요');
   const a = S.settings.auto;
+  // 이전 오토가 열어 둔 포지션이 아직 있으면 이어서 관리(재시작해도 관리가 끊기지 않게)
+  const carried = {};
+  if (S.run && S.run.trades && S.run.env === S.client.env) {
+    try { await refreshFn(); } catch { /* 무시 */ }
+    for (const [sym, t] of Object.entries(S.run.trades)) if (posOf(sym)) carried[sym] = t;
+  }
   S.run = {
     on: true,
     startedAt: Date.now(),
@@ -56,13 +62,13 @@ export async function start(opts) {
     maxTrades: opts.maxTrades ?? a.maxTrades,
     symbols: (opts.symbols || a.symbols).slice(0, a.maxSymbols),
     count: 0,
-    trades: {}, // sym → { side, stage, openedAt, lastAddAt }
+    trades: carried, // sym → { side, stage, openedAt, lastAddAt }
     env: S.client.env,
   };
   // 이미 열려 있는 포지션은 내 매매가 아님 — 건드리지 않음
   await saveRun();
   await keepAwake();
-  log('info', null, `오토 모드 시작 — ${S.run.symbols.map(short).join('·')}, 최대 ${S.run.maxTrades}회, ${opts.hours ?? a.hours}시간`);
+  log('info', null, `오토 모드 시작 — ${S.run.symbols.map(short).join('·')}, 최대 ${S.run.maxTrades}회, ${opts.hours ?? a.hours}시간${Object.keys(carried).length ? ` · 이전 오토 포지션 ${Object.keys(carried).map(short).join('·')} 이어서 관리` : ''}`);
   loop();
 }
 
@@ -73,6 +79,7 @@ async function resume() {
   await keepAwake();
   log('info', null, '오토 모드 이어서 실행');
   loop();
+  catchUp();
 }
 
 export async function stop(why = '사용자가 멈춤') {
@@ -98,22 +105,27 @@ async function watchdog() {
   if (!S.run || !S.run.on) return;
   try { await refreshFn(); } catch { /* 다음에 */ }
   for (const sym of Object.keys(S.run.trades)) {
-    if (!posOf(sym)) await finish(sym);
+    if (!posOf(sym)) await serial(sym, () => finish(sym));
   }
   const busy = Object.keys(S.run.trades).length;
   if (Date.now() > S.run.until && !busy) await stop('정한 시간이 끝남');
   else if (S.run.count >= S.run.maxTrades && !busy) await stop('정한 횟수를 다 함');
 }
 
+const GRACE = 30e3; // 진입 직후 30초는 거래소가 포지션을 늦게 보여줘도 '끝남'으로 보지 않음
 async function finish(sym) {
   const t = S.run.trades[sym];
+  if (!t) return; // 이미 정리됨(중복 처리 방지)
+  if (Date.now() - (t.lastAddAt || t.openedAt) < GRACE) return;
+  try { await refreshFn(); } catch { /* 무시 */ }
+  if (posOf(sym)) return; // 다시 보니 아직 있음
   delete S.run.trades[sym];
   S.run.count += 1;
   await saveRun();
   let pnlTxt = '';
   try {
     const list = await S.client.closedPnl(10);
-    const c = list.find((x) => x.symbol === sym && x.at >= t.openedAt);
+    const c = list.find((x) => x.symbol === sym && x.at >= t.openedAt - 5000);
     if (c) pnlTxt = ` · 손익 ${c.pnl >= 0 ? '+' : ''}${c.pnl.toFixed(2)} ${unit()}`;
   } catch { /* 무시 */ }
   log('close', sym, `${short(sym)} ${t.side === 'long' ? '롱' : '숏'} 종료 (${t.stage}차까지)${pnlTxt} — ${S.run.count}/${S.run.maxTrades}회`);
@@ -146,13 +158,17 @@ async function step(sym) {
   if (t && !pos) { await finish(sym); return; }
   if (pos) return; // 직접 연 포지션 — 건드리지 않음
 
-  // 새 진입
+  // 새 진입 — 같은 5분봉으로는 한 번만 판단(앱 복귀 따라잡기·중복 호출에 같은 신호로 두 번 들어가지 않게)
   if (Date.now() > S.run.until || S.run.count + Object.keys(S.run.trades).length >= S.run.maxTrades) return;
+  S.run.seen = S.run.seen || {};
+  if (S.run.seen[sym] === an.t) return;
+  S.run.seen[sym] = an.t;
+  await saveRun();
   let sig = an.signal;
   if (cfg.source === 'office' && meetingFn) {
     const m = await meetingFn(sym);
     sig = m && m.final !== 'flat' ? { side: m.final, strength: m.conf >= 75 ? 'strong' : 'weak', price: an.price } : null;
-    if (m) log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+    if (m && m.final !== 'flat') log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
   }
   if (!sig) return;
   if (cfg.skipWeak && sig.strength === 'weak') { log('info', sym, `${short(sym)} 약한 신호 건너뜀`); return; }
@@ -175,7 +191,7 @@ async function open(sym, side, an, px) {
   await S.client.setLeverage(sym, lev);
   const tp = roundStep(tpPrice(px, side, lev, cfg.tpPct), inst.tick);
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, linkId: `bd-${Date.now()}` });
-  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now() - 2000, lev };
+  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev };
   await saveRun();
   log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}`);
   await refreshFn();
@@ -188,7 +204,8 @@ async function manage(sym, pos, t, an, cfg) {
   const due = dcaDue(pos, t.stage, an, cfg);
   if (due && (!t.lastAddAt || Date.now() - t.lastAddAt > 4 * 60e3)) {
     const w = await S.client.wallet();
-    const plan = entryPlan({ available: w.available * 0.95, price: an.price, lev: pos.lev, pct: due.sizePct, inst });
+    const tk = S.tickers[sym];
+    const plan = entryPlan({ available: w.available * 0.95, price: (tk && tk.last) || an.price, lev: pos.lev, pct: due.sizePct, inst });
     if (plan.tooSmall) {
       log('err', sym, `${short(sym)} ${due.stage}차 추가 진입할 잔고가 부족해요`);
       t.stage = due.stage; // 다음 단계로 넘김(같은 단계 반복 시도 방지)
@@ -218,6 +235,12 @@ async function placeSl(sym, p, inst) {
   const sl = roundStep(autoSlPrice(p.avg, p.liq, cfg.slDistPct), inst.tick);
   await S.client.setTpSl(sym, { sl });
   log('sl', sym, `${short(sym)} 자동 손절 ${sl} (청산가 ${p.liq}까지 거리의 ${cfg.slDistPct}%)`);
+}
+
+// 앱을 나갔다 돌아왔을 때(또는 다시 불러왔을 때) 그사이 놓친 5분봉 판단을 한 번 따라잡음
+export function catchUp() {
+  if (!S.run || !S.run.on) return;
+  S.run.symbols.forEach((sym) => serial(sym, () => step(sym)));
 }
 
 export const running = () => !!(S.run && S.run.on);
