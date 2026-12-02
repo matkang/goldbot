@@ -1,5 +1,5 @@
 // 앱 파일만 캐시(오프라인에서도 열림). 바이비트 요청은 캐시하지 않는다.
-const VERSION = 'bd-1.4.1';
+const VERSION = 'bd-1.4.2';
 const ASSETS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './js/app.js', './js/state.js', './js/store.js', './js/bybit.js', './js/engine.js', './js/actions.js',
@@ -21,11 +21,14 @@ self.addEventListener('message', (e) => { if (e.data === 'skip') self.skipWaitin
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin || e.request.method !== 'GET') return;
-  // 앱 파일: 네트워크 먼저(최신), 안 되면 캐시
+  // 앱 파일: 항상 서버에 최신인지 물어봄(브라우저 10분 캐시 무시), 인터넷이 없으면 저장본
+  const req = e.request.mode === 'navigate'
+    ? new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' })
+    : new Request(e.request, { cache: 'no-cache' });
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(req).then((r) => {
       if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return r;
-    }).catch(() => caches.match(e.request).then((m) => m || caches.match('./index.html'))),
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((m) => m || caches.match('./index.html'))),
   );
 });

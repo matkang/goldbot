@@ -9,7 +9,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -387,16 +387,34 @@ function renderPxHead() {
     ${a ? `<span class="rsi">RSI ${a.rsi.toFixed(0)}</span>` : ''}`;
 }
 
+// 잔액 카드 — 계좌 값(10초마다) + 현재가로 모든 포지션 손익을 실시간 합산
+function balTotals() {
+  const w = S.wallet;
+  if (!w) return null;
+  let upl = 0;
+  let im = 0;
+  S.positions.forEach((p) => { const lp = livePnl(p); upl += lp.upl; im += p.im || 0; });
+  const base = w.equity - (w.upl || 0);
+  return { equity: base + upl, available: w.available, used: im, upl, pct: im ? (upl / im) * 100 : 0, n: S.positions.length };
+}
 function renderBal() {
   const el = $('#balcard');
   if (!el) return;
   if (!S.client) { el.innerHTML = '<div class="balcard"><span class="dim">실전 키가 연결되지 않았어요</span></div>'; return; }
-  const w = S.wallet;
   const paperMode = S.mode === 'paper';
+  const t = balTotals();
+  if (!t) { el.innerHTML = `<div class="balcard ${paperMode ? 'paper' : 'live'}"><div class="bc-sub">${esc(S.err || '잔액 불러오는 중…')}</div></div>`; return; }
+  const cls = t.upl > 0 ? 'up' : t.upl < 0 ? 'down' : '';
   el.innerHTML = `<div class="balcard ${paperMode ? 'paper' : 'live'}">
     <div class="bc-h"><b>${paperMode ? '모의 투자 잔액' : '실전 잔액'}</b>${paperMode ? '<span class="tag">모의</span>' : '<span class="tag live">실제 돈</span>'}</div>
-    ${w ? `<div class="bc-main">${money(w.equity)} <small>${unit()}</small></div>
-    <div class="bc-sub"><span>사용 가능 ${money(w.available)}</span><span class="${w.upl >= 0 ? 'up' : 'down'}">미실현 ${signed(w.upl)}</span></div>` : `<div class="bc-sub">${esc(S.err || '잔액 불러오는 중…')}</div>`}
+    <div class="bc-main" id="bceq">${money(t.equity)} <small>${unit()}</small></div>
+    <div class="bc-grid">
+      <div><small>사용 가능</small><b>${money(t.available)}</b></div>
+      <div><small>포지션 증거금</small><b>${money(t.used)}</b></div>
+      <div class="${cls}"><small>전체 손익</small><b id="bcupl">${t.n ? usd(t.upl, true) : '-'}</b></div>
+      <div class="${cls}"><small>전체 손익률</small><b id="bcpct">${t.n ? `${signed(t.pct, 2)}%` : '-'}</b></div>
+    </div>
+    <div class="bc-foot">${t.n ? `열린 포지션 ${t.n}개 · 모든 코인 합계 · 손익률은 증거금 대비` : '열린 포지션 없음'}</div>
   </div>`;
 }
 
@@ -913,7 +931,8 @@ function installBanner() {
 
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
     const ask = (w) => {
       const t = $('#update-toast');
       t.hidden = false;
@@ -960,7 +979,7 @@ async function boot() {
     updateOffice(what);
     if (!$('#panel-trade').hidden) {
       if (what === 'ticker') {
-        renderPxHead(); updateRoe(); renderPosBox(); drawChart();
+        renderPxHead(); updateRoe(); renderPosBox(); renderBal(); drawChart();
         document.querySelectorAll('[data-roe]').forEach((e) => { const p = posOf(e.dataset.roe); if (!p) return; const r = livePnl(p).roe; e.textContent = `${signed(r, 1)}%`; e.className = `croe ${r >= 0 ? 'up' : 'down'}`; });
       }
       else if (what === 'log') { renderTools(); drawChart(); }

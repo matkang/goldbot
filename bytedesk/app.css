@@ -323,3 +323,11 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .pnl-row .up { border-color: #2a6a40; } .pnl-row .down { border-color: #7a2a35; }
 .pnl-row .up b { color: #36e07f; } .pnl-row .down b { color: #ff5c5c; }
 .pnlcard.up, .pnlcard.down { color: var(--text); } .pnl-row > div:not(.up):not(.down) b { color: var(--text); }
+
+.bc-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 5px; margin-top: 6px; }
+.bc-grid > div { border: 2px solid #3a3a6a; padding: 3px 5px; min-width: 0; }
+.bc-grid small { display: block; font-size: 10.5px; color: #9a9bd0; white-space: nowrap; }
+.bc-grid b { display: block; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-grid .up { border-color: #2a6a40; } .bc-grid .down { border-color: #7a2a35; }
+.bc-grid .up b { color: #36e07f; } .bc-grid .down b { color: #ff5c5c; }
+.bc-foot { font-size: 11.5px; color: #8384b8; margin-top: 5px; }
