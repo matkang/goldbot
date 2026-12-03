@@ -1,5 +1,6 @@
 // 사무실 탭 화면: 픽셀 사무실 + 회의(분석) 재생 + 판정 카드 + 회의 콘솔 + 신호 결과 + 시세 띠
 import { S, log, posOf, unit, livePnl, saveMeet } from './state.js';
+import * as sfx from './sfx.js';
 import { createOffice, STAFF, TEAMS, portrait } from './office.js';
 import { meeting } from './analysis.js';
 import { COINS, short, staffLines } from './strategy.js';
@@ -275,6 +276,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     running = true;
     meetBtn.disabled = true;
     meetBtn.textContent = '회의 중…';
+    if (!silent) sfx.play('meetStart');
     updateLive();
     let m = null;
     try {
@@ -298,6 +300,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       office.setFocus([st.id]);
       office.setSpeaking(st.id);
       office.say(st.id, st.text.length > 46 ? `${st.text.slice(0, 44)}…` : st.text, silent ? 3000 : 0);
+      if (!silent) sfx.play('talk', st.id);
       feed.push({ t: Date.now() + i, ...st });
       if (feed.length > 60) feed.splice(0, feed.length - 60);
       title.textContent = `${short(sym)} 회의 ${i + 1}/${m.steps.length}`;
@@ -309,7 +312,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     office.setSpeaking(null);
     office.setFocus(null);
     office.say('chief', `최종 판정: ${m.final === 'flat' ? '관망' : m.final.toUpperCase()}`, 6000);
-    if (!silent) office.showStamp(m.final);
+    if (!silent) { office.showStamp(m.final); sfx.play(m.final === 'long' ? 'long' : m.final === 'short' ? 'short' : 'flat'); }
     await saveMeet(m);
     renderVerdict(m);
     log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);

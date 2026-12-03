@@ -7,13 +7,14 @@ import * as sync from './sync.js';
 import * as bt from './backtest.js';
 import * as cw from './closewatch.js';
 import * as cloud from './cloud.js';
+import * as sfx from './sfx.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -53,14 +54,17 @@ async function onPosClosed(list, whileAway) {
   await find();
   const pick = (x) => hist.find((h) => h.symbol === x.sym && h.at >= (x.o.openedAt || 0) - 5000);
   if (list.some((x) => x.full && !pick(x))) { await new Promise((r) => setTimeout(r, 4000)); await find(); } // 실전 기록은 몇 초 늦게 올 수 있음
+  let sum = 0; let liq = false;
   const lines = list.map((x) => {
     const h = pick(x);
+    if (h) { sum += h.pnl; if (h.reason === '청산') liq = true; }
     const side = x.o.side === 'long' ? '롱' : '숏';
     const reason = (h && h.reason) || (h ? REASON_GUESS(x.o, h.exit) : '') || (cw.isSelf(x.sym) ? '직접 닫음' : '');
     const pnl = h ? ` · 손익 ${signed(h.pnl)} ${unit()}${Number.isFinite(h.roe) ? ` (${signed(h.roe, 1)}%)` : ''}` : '';
     return `${short(x.sym)} ${side} ${x.full ? '포지션이 닫혔어요' : '일부가 닫혔어요'}${reason ? ` · ${reason}` : ''}${pnl}`;
   });
   lines.forEach((l) => log('close', null, `[알림] ${l}`));
+  sfx.play(liq ? 'liq' : sum >= 0 ? 'win' : 'loss');
   const title = whileAway ? '앱이 꺼져 있는 동안 포지션이 닫혔어요' : '포지션이 닫혔어요';
   // '오토 모드를 켰어요'처럼 아래쪽 알림으로(직접 닫은 건 짧게, 나머진 6초)
   if (list.every((x) => cw.isSelf(x.sym))) { toast(lines.join(' / ')); return; }
@@ -81,6 +85,7 @@ async function onPosOpened(list, whileAway) {
   lines.forEach((l) => log('open', null, `[알림] ${l}`));
   const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
   toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
+  sfx.play('open');
   notify(title, lines.join('\n'));
   try { navigator.vibrate && navigator.vibrate(150); } catch { /* 무시 */ }
 }
@@ -849,12 +854,12 @@ async function onTradeClick(e) {
         '앱 화면이 켜져 있을 때만 주문해요.',
       ], '동의하고 켜기');
       if (ok) {
-        try { await engine.start({}); toast('오토 모드를 켰어요'); } catch (err) { toast(bybit.explain(err), true); }
+        try { await engine.start({}); toast('오토 모드를 켰어요'); sfx.play('power'); } catch (err) { toast(bybit.explain(err), true); }
         renderAuto();
       }
       break;
     }
-    case 'autostop': await engine.stop(); renderAuto(); break;
+    case 'autostop': await engine.stop(); sfx.play('powerDown'); renderAuto(); break;
     default:
   }
 }
@@ -873,6 +878,7 @@ const RENDER = {
       <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
+      <button type="button" data-act="sfx"><b>효과음 ${sfx.settings().on ? '켜짐' : '꺼짐'}</b><span>회의 말소리·판정·진입·익절/손절 소리 · 크기 ${Math.round(sfx.settings().vol * 100)}% · 누르면 ${sfx.settings().on ? '크기 바꾸기/끄기' : '켜기'}</span></button>
       <button type="button" data-act="notify"><b>포지션 닫힘 알림</b><span>${'Notification' in window ? (Notification.permission === 'granted' ? '켜짐 · 화면 알림 + 앱 안 알림' : '앱 안 알림만 · 누르면 휴대폰 알림도 켜요') : '앱 안 알림만 · 휴대폰 알림은 홈 화면 앱에서'}</span></button>
       <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
@@ -883,6 +889,16 @@ const RENDER = {
       if (g) { go(g.dataset.go); return; }
       if (e.target.closest('[data-act="update"]')) { checkUpdate(); return; }
       if (e.target.closest('[data-act="notify"]')) { askNotify(); return; }
+      if (e.target.closest('[data-act="sfx"]')) {
+        const c = sfx.settings();
+        // 끔 → 50% → 100% → 25% → 끔 순서로
+        const next = !c.on ? { on: true, vol: 0.5 } : c.vol >= 0.99 ? { on: true, vol: 0.25 } : c.vol <= 0.26 ? { on: false, vol: c.vol } : { on: true, vol: 1 };
+        sfx.set(next);
+        if (next.on) sfx.play('win');
+        toast(next.on ? `효과음 켜짐 · 크기 ${Math.round(next.vol * 100)}%` : '효과음 꺼짐');
+        RENDER.settings();
+        return;
+      }
       if (e.target.closest('[data-act="reset"]')) {
         if (await confirmSheet('이 기기 데이터 지우기', ['연결한 키, 설정, 기록을 이 기기에서 지워요. 바이비트 계정의 포지션은 그대로예요.'], '지우기', true)) {
           await engine.stop('데이터 지움');
