@@ -16,7 +16,7 @@ export const DEFAULTS = Object.freeze({
     source: 'rule',  // 'rule' = RSI+밴드 진입 규칙, 'office' = 사무실 회의 판정
     follow: 'paper', // 회의 판정이 롱/숏이면 바로 자동 진입: 'off' | 'paper'(모의만) | 'all'(모의+실전)
     symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
-    maxSymbols: 3,
+    maxSymbols: 5,   // 코인 5개 다(백테스트도 5개를 같은 잔고로 같이 돌림)
     lev: 20,          // 배율
     firstPct: 10,     // 1차 진입 증거금 = 사용 가능 잔고의 %
     tpPct: 10,        // 익절 = 증거금 대비 수익률(ROE) %
@@ -47,7 +47,7 @@ export function merge(saved) {
   const d = structuredClone(DEFAULTS);
   if (!saved) return d;
   return {
-    auto: { ...d.auto, ...(saved.auto || {}), dca: (saved.auto && Array.isArray(saved.auto.dca) && saved.auto.dca.length === 3) ? saved.auto.dca : d.auto.dca },
+    auto: { ...d.auto, ...(saved.auto || {}), maxSymbols: d.auto.maxSymbols, dca: (saved.auto && Array.isArray(saved.auto.dca) && saved.auto.dca.length === 3) ? saved.auto.dca : d.auto.dca },
     pro: { ...d.pro, ...(saved.pro || {}), levByWeather: { ...d.pro.levByWeather, ...((saved.pro || {}).levByWeather || {}) } },
   };
 }
