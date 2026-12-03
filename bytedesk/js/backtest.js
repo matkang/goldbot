@@ -45,6 +45,12 @@ export async function downloadFunding(market, sym, from, to) {
   return [...out.values()].sort((a, b) => a.t - b.t);
 }
 
+// 한 봉 안에서 익절·손절이 둘 다 닿은 봉의 1분봉(순서 확인용)
+export async function downloadMinutes(market, sym, t, tf) {
+  const ms = TF_MS[tf];
+  return market.klinesRange(sym, '1', t, t + ms - 60e3, Math.round(ms / 60e3));
+}
+
 // ── 지표 미리 계산(한 번만) ─────────────────────────────────
 // 오토 모드 analyze()와 같은 식. 날씨는 최근 400봉 안에서의 변동성 순위.
 export function prepare(bars) {
@@ -84,7 +90,7 @@ const floorStep = (q, step) => Math.floor(q / step + 1e-9) * step;
 
 // ── 시뮬레이션 ────────────────────────────────────────────────
 // data: { sym: { bars, P, fund, inst } }  cfg = 오토 설정, pro = 프로 모드 설정
-export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = signalAt } = {}) {
+export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = signalAt, fine = null } = {}) {
   const syms = Object.keys(data);
   const ms = TF_MS[tf];
   const times = [...new Set(syms.flatMap((s) => data[s].bars.map((b) => b.t)))].sort((a, b) => a - b);
@@ -103,6 +109,10 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
   let funding = 0;
   let skipped = 0;
   let broke = false;
+  let lastT = 0;
+  const ambig = new Set(); // 1분봉이 필요한데 아직 없는 봉
+  let fineUsed = 0;        // 1분봉으로 순서를 확인한 봉
+  let guessed = 0;         // 1분봉이 없어 손절로 본 봉
   const lastClose = {};
   const used = () => Object.values(pos).reduce((a, p) => a + (p.size * p.avg) / p.lev, 0);
   const avail = () => Math.max(0, balance - used());
@@ -162,11 +172,32 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
         const liq = liqOf(p);
         const useSl = p.sl && (long ? p.sl > liq : p.sl < liq);
         const stop = useSl ? p.sl : liq;
-        if (long ? b.l <= stop : b.h >= stop) {
+        const hitStop = long ? b.l <= stop : b.h >= stop;
+        const hitTp = p.tp && (long ? b.h >= p.tp : b.l <= p.tp);
+        let first = hitStop ? 'stop' : hitTp ? 'tp' : null;
+        // 한 봉 안에서 둘 다 닿음: 시가가 이미 넘었으면 그쪽, 아니면 1분봉으로 실제 순서 확인
+        if (hitStop && hitTp && !(long ? b.o <= stop : b.o >= stop)) {
+          if (long ? b.o >= p.tp : b.o <= p.tp) first = 'tp';
+          else {
+            const key = `${sym}:${b.t}`;
+            const mins = fine && fine.get(key);
+            if (mins && mins.length) {
+              fineUsed += 1;
+              first = 'stop';
+              for (const m of mins) {
+                const s1 = long ? m.l <= stop : m.h >= stop;
+                const t1 = long ? m.h >= p.tp : m.l <= p.tp;
+                if (s1) { first = 'stop'; break; } // 같은 1분 안에 둘 다면 손절(보수적)
+                if (t1) { first = 'tp'; break; }
+              }
+            } else { ambig.add(key); guessed += 1; first = 'stop'; }
+          }
+        }
+        if (first === 'stop') {
           if (useSl) close(sym, p, long ? Math.min(stop, b.o) : Math.max(stop, b.o), '손절', b.t + ms);
           else close(sym, p, liq, '청산', b.t + ms);
           exited = true;
-        } else if (p.tp && (long ? b.h >= p.tp : b.l <= p.tp)) {
+        } else if (first === 'tp') {
           close(sym, p, p.tp, '익절', b.t + ms);
           exited = true;
         }
@@ -229,13 +260,14 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
     const dd = peak > 0 ? (peak - eq) / peak : 0;
     if (dd > mdd) { mdd = dd; mddAt = t; }
     if (!curve.length || t - curve[curve.length - 1][0] >= 6 * 3600e3) curve.push([t, eq]);
+    lastT = t;
     if (eq <= start * 0.01) broke = true;
   }
   // 끝까지 열려 있던 포지션은 마지막 종가로 정리(표시용)
-  const endT = times[times.length - 1] || 0;
+  const endT = broke ? lastT : (times[times.length - 1] || 0);
   for (const [s, p] of Object.entries(pos)) close(s, p, lastClose[s], '기간 끝', endT);
   curve.push([endT, balance]);
-  return summarize({ trades, curve, start, end: balance, mdd, mddAt, fees, funding, skipped, broke, from: times[0] || 0, to: endT });
+  return summarize({ trades, curve, start, end: balance, mdd, mddAt, fees, funding, skipped, broke, from: times[0] || 0, to: endT, ambig: [...ambig], fineUsed, guessed });
 }
 
 export function summarize(r) {
@@ -297,6 +329,8 @@ export function variants(base) {
     { name: '물타기 2차까지', cfg: { ...base, dca: dca2 } },
     { name: '약한 신호 제외', cfg: { ...base, skipWeak: true } },
     { name: '익절 20%', cfg: { ...base, tpPct: 20 } },
+    { name: '넓은 목표 10배', desc: '10배 · 익절 30% · 손절 20% (가격 3% / 2%) · 물타기 없음', cfg: { ...base, lev: 10, tpPct: 30, slPct: 20, dca: noDca } },
+    { name: '넓은 목표 5배', desc: '5배 · 익절 15% · 손절 10% (가격 3% / 2%) · 물타기 없음 · 약한 신호 제외', cfg: { ...base, lev: 5, tpPct: 15, slPct: 10, dca: noDca, skipWeak: true } },
     { name: '안전 조합', desc: '10배 · 익절 15% · 손절 40% · 물타기 2차까지 · 약한 신호 제외', cfg: { ...base, lev: 10, tpPct: 15, slPct: 40, dca: dca2, skipWeak: true } },
   ];
 }

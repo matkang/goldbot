@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1033,8 +1033,8 @@ const RENDER = {
       <p class="dim small">지금 오토 설정: ${S.settings.pro.on ? '프로(날씨별 배율)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}</p>
       ${B.tf === '5' ? '<p class="dim small">5분봉은 데이터가 많아 폰 메모리를 생각해 6개월까지만 돼요.</p>' : ''}
       <p class="dim small">지표 신호(RSI+볼린저) 규칙으로 돌려요. 회의 판정은 과거의 롱숏 비율·공포탐욕 같은 자료가 없어 백테스트할 수 없어요.</p>
-      <p class="dim small">계산은 보수적으로 해요: 한 봉 안에서 익절·손절이 둘 다 닿으면 손절로 · 수수료 0.055% 양쪽 · 실제 펀딩비 기록 · 청산 = 증거금 전부 잃음.</p>
-      <div class="row2"><button type="button" class="btn primary" data-act="btrun" ${B.busy ? 'disabled' : ''}>백테스트 실행</button><button type="button" class="btn" data-act="btcmp" ${B.busy ? 'disabled' : ''}>8가지 설정 비교</button></div>
+      <p class="dim small">계산은 보수적으로 해요: 한 봉 안에서 익절·손절이 둘 다 닿으면 1분봉으로 실제 순서 확인(같은 1분 안이면 손절로) · 수수료 0.055% 양쪽 · 실제 펀딩비 기록 · 청산 = 증거금 전부 잃음.</p>
+      <div class="row2"><button type="button" class="btn primary" data-act="btrun" ${B.busy ? 'disabled' : ''}>백테스트 실행</button><button type="button" class="btn" data-act="btcmp" ${B.busy ? 'disabled' : ''}>설정 10가지 비교</button></div>
       <p class="dim" id="bt-prog">${esc(B.prog || '')}</p></section>
       <div id="bt-out"></div>`;
     if (B.view) renderBtOut();
@@ -1203,6 +1203,39 @@ async function btData(sym, tf, days, i, n) {
   return d;
 }
 
+// 1분봉(겹친 봉 확인용) — 코인별로 이 기기에 보관
+async function btFine(syms, tf) {
+  const fine = new Map();
+  for (const sym of syms) {
+    const saved = (await store.get(`bt1m:${sym}:${tf}`)) || {};
+    for (const [t, mins] of Object.entries(saved)) fine.set(`${sym}:${t}`, mins);
+  }
+  return fine;
+}
+async function btFetchFine(keys, tf, fine, label) {
+  const todo = keys.filter((k) => !fine.has(k));
+  let done = 0;
+  const bySym = {};
+  const worker = async () => {
+    while (todo.length) {
+      const k = todo.shift();
+      const [sym, t] = k.split(':');
+      try {
+        const mins = await bt.downloadMinutes(S.market, sym, Number(t), tf);
+        fine.set(k, mins.map((m) => ({ h: m.h, l: m.l })));
+        (bySym[sym] = bySym[sym] || {})[t] = fine.get(k);
+      } catch { fine.set(k, []); }
+      done += 1;
+      if (done % 10 === 0) btProg(`${label}익절·손절이 한 봉에 겹친 ${keys.length}곳을 1분봉으로 확인 중 ${done}/${keys.length}`);
+    }
+  };
+  await Promise.all([1, 2, 3, 4, 5].map(worker));
+  for (const [sym, add] of Object.entries(bySym)) {
+    const k = `bt1m:${sym}:${tf}`;
+    try { await store.set(k, { ...((await store.get(k)) || {}), ...add }); } catch { /* 저장 공간 부족이면 이번만 */ }
+  }
+}
+
 async function runBacktest(compare) {
   const B = btUi;
   B.busy = true; B.view = null; RENDER.backtest();
@@ -1218,9 +1251,16 @@ async function runBacktest(compare) {
     const base = S.settings.auto;
     const list = compare ? bt.variants(base) : [{ name: '지금 설정', cfg: base }];
     const runs = [];
+    const fine = await btFine(B.syms, B.tf);
     for (const [i, v] of list.entries()) {
       btProg(`시뮬레이션 ${i + 1}/${list.length} — ${v.name}`); await tick0();
-      runs.push({ ...v, r: bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf }) });
+      let r = bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf, fine });
+      // 한 봉 안에서 익절·손절이 겹친 봉은 1분봉을 받아 실제 순서로 다시 계산(경로가 바뀌면 새 겹침이 생겨 몇 번 반복)
+      for (let pass = 0; pass < 6 && r.ambig.length; pass += 1) {
+        await btFetchFine(r.ambig, B.tf, fine, `${v.name} · `);
+        r = bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf, fine });
+      }
+      runs.push({ ...v, r });
     }
     const all = Object.values(data).map((x) => x.bars);
     const from = Math.min(...all.map((b) => b[0].t));
@@ -1271,6 +1311,7 @@ function renderBtOut() {
       <span>손절 / 청산</span><b>${r.sls} / <i class="${r.liqs ? 'down' : ''}">${r.liqs}</i></b>
       <span>최장 연패</span><b>${r.worstStreak}번</b>
       <span>물타기 단계별 거래</span><b>${r.stages.map((n, i) => `${i + 1}차 ${n}`).join(' · ')}</b>
+      <span>한 봉에 익절·손절 겹침</span><b>${r.fineUsed + r.guessed}번 → 1분봉 확인 ${r.fineUsed}${r.guessed ? ` · 확인 못 함 ${r.guessed}(손절로 봄)` : ''}</b>
       <span>가장 큰 손실</span><b>${r.worstTrade ? `<i class="down">${signed(r.worstTrade.pnl)}</i> ${short(r.worstTrade.sym)} ${r.worstTrade.reason}` : '-'}</b>
     </div></section>
     <section class="card"><div class="card-h"><b>앞 절반 · 뒤 절반</b></div>
