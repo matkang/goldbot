@@ -88,7 +88,41 @@ export function prepare(bars, tf = '15') {
     }
     htf[i] = cur;
   }
-  return { ...I, tier, htf };
+  return { ...I, tier, htf, regime: regimeOf(bars, ms) };
+}
+
+// 장세: 4시간봉 ADX(14)가 25 밑이면 횡보, 넘으면 +DI/-DI로 상승·하락. 그 시점에 닫힌 4시간봉만 씀(미래 안 봄)
+export const REGIMES = { up: '상승장', down: '하락장', range: '횡보장' };
+export function regimeOf(bars, ms) {
+  const H = 4 * 3600e3;
+  const out = new Array(bars.length).fill(null);
+  const n = 14;
+  let cur = null; let agg = null; let prev = null;
+  let k = 0; let trS = 0; let pS = 0; let mS = 0; let dxs = []; let adx = NaN;
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i];
+    const start = Math.floor(b.t / H) * H;
+    if (!agg || agg.t !== start) agg = { t: start, h: b.h, l: b.l, c: b.c };
+    else { agg.h = Math.max(agg.h, b.h); agg.l = Math.min(agg.l, b.l); agg.c = b.c; }
+    if ((b.t + ms) % H === 0) { // 4시간봉 하나가 닫힘
+      if (prev) {
+        const tr = Math.max(agg.h - agg.l, Math.abs(agg.h - prev.c), Math.abs(agg.l - prev.c));
+        const up = agg.h - prev.h; const dn = prev.l - agg.l;
+        const pdm = up > dn && up > 0 ? up : 0; const mdm = dn > up && dn > 0 ? dn : 0;
+        k += 1;
+        if (k <= n) { trS += tr; pS += pdm; mS += mdm; } else { trS = trS - trS / n + tr; pS = pS - pS / n + pdm; mS = mS - mS / n + mdm; }
+        if (k >= n && trS > 0) {
+          const pdi = (100 * pS) / trS; const mdi = (100 * mS) / trS;
+          const dx = pdi + mdi > 0 ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
+          if (Number.isNaN(adx)) { dxs.push(dx); if (dxs.length === n) { adx = dxs.reduce((a, x) => a + x, 0) / n; dxs = null; } } else adx = (adx * (n - 1) + dx) / n;
+          if (!Number.isNaN(adx)) cur = adx < 25 ? 'range' : pdi >= mdi ? 'up' : 'down';
+        }
+      }
+      prev = { ...agg };
+    }
+    out[i] = cur;
+  }
+  return out;
 }
 
 export function signalAt(bars, P, i, cfg) {
@@ -150,11 +184,12 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
     p.realized += pnl;
     trades.push({
       sym, side: p.side, openT: p.openT, closeT: t, entry: p.first, avg: p.avg, exit: px, stage: p.stage, lev: p.lev,
-      pnl: p.realized, roe: (p.realized / p.maxMargin) * 100, reason, fee: p.fee, fund: p.fund, margin: p.maxMargin,
+      pnl: p.realized, roe: (p.realized / p.maxMargin) * 100, reason, fee: p.fee, fund: p.fund, margin: p.maxMargin, regime: p.regime || null,
     });
     delete pos[sym];
   }
 
+  const regBars = { up: 0, down: 0, range: 0 };
   for (const t of times) {
     if (broke) break;
     for (const sym of syms) {
@@ -163,6 +198,8 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
       const D = data[sym];
       const b = D.bars[i];
       lastClose[sym] = b.c;
+      const rg = D.P.regime && D.P.regime[i];
+      if (rg) regBars[rg] += 1;
       let p = pos[sym];
       let exited = false;
 
@@ -266,7 +303,7 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
           else {
             const fee = qty * b.c * FEE;
             fees += fee; balance -= fee;
-            const np = { side: sig.side, size: qty, avg: b.c, first: b.c, lev, stage: 1, openT: b.t + ms, realized: -fee, fee, fund: 0, maxMargin: (qty * b.c) / lev };
+            const np = { regime: D.P.regime ? D.P.regime[i] : null, side: sig.side, size: qty, avg: b.c, first: b.c, lev, stage: 1, openT: b.t + ms, realized: -fee, fee, fund: 0, maxMargin: (qty * b.c) / lev };
             if (ex) { np.tp = ex.tp; np.sl = ex.sl; } else { np.tp = tpPrice(b.c, sig.side, lev, cfg.tpPct); np.sl = slFor(np); }
             pos[sym] = np;
           }
@@ -287,7 +324,7 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
   const endT = broke ? lastT : (times[times.length - 1] || 0);
   for (const [s, p] of Object.entries(pos)) close(s, p, lastClose[s], '기간 끝', endT);
   curve.push([endT, balance]);
-  return summarize({ trades, curve, start, end: balance, mdd, mddAt, fees, funding, skipped, broke, from: times[0] || 0, to: endT, ambig: [...ambig], fineUsed, guessed });
+  return summarize({ trades, curve, start, end: balance, mdd, mddAt, fees, funding, skipped, broke, from: times[0] || 0, to: endT, ambig: [...ambig], fineUsed, guessed, regBars });
 }
 
 export function summarize(r) {
@@ -333,6 +370,10 @@ export function summarize(r) {
     perSym: Object.fromEntries(Object.entries(by('sym')).map(([k, v]) => [k, grp(v)])),
     monthly: monthly.map((m) => ({ k: m.k, ret: m.from > 0 ? ((m.to / m.from) - 1) * 100 : 0 })),
     halves: [half(r.from - 1, mid), half(mid, r.to)],
+    perRegime: Object.fromEntries(['up', 'down', 'range'].map((k) => {
+      const tot = r.regBars ? r.regBars.up + r.regBars.down + r.regBars.range : 0;
+      return [k, { ...grp(trades.filter((x) => x.regime === k)), share: tot ? (r.regBars[k] / tot) * 100 : 0 }];
+    })),
     worstTrade: trades.reduce((w, x) => (!w || x.pnl < w.pnl ? x : w), null),
   };
 }

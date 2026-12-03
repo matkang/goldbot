@@ -380,3 +380,7 @@ details.card summary { cursor: pointer; }
 .srcb.s-rule { color: #7fc6ff; border-color: #2f5f86; } .srcb.s-office { color: #ffd166; border-color: #8a6d2a; } .srcb.s-manual { color: #b9b7d6; border-color: #4a4a66; }
 .srctabs { display: flex; gap: 4px; margin: 4px 0 6px; } .srctabs button { flex: 1; }
 p.sum.small { font-size: 12.5px; margin: 2px 0; }
+
+.bt-reg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
+.bt-reg > div { border: 2px solid #3a3a6a; background: #14142a; padding: 6px; text-align: center; }
+.bt-reg b, .bt-reg span, .bt-reg small { display: block; } .bt-reg span { font-weight: 700; font-size: 14px; margin: 2px 0; } .bt-reg small { font-size: 11px; color: var(--dim); }

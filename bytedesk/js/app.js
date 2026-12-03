@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.9.3';
+const VERSION = '1.9.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1368,6 +1368,11 @@ function renderBtOut() {
       <p class="dim small">두 구간 다 좋아야 운이 아니라 규칙이 먹힌다고 볼 수 있어요.</p>
       <div class="bt-grid"><span>앞 절반</span><b>${pc(h1.ret)} · 승률 ${rate(h1)}% · ${h1.n}회</b>
       <span>뒤 절반</span><b>${pc(h2.ret)} · 승률 ${rate(h2)}% · ${h2.n}회</b></div></section>
+    <section class="card"><div class="card-h"><b>장세별 성적</b><span class="dim">4시간봉 기준</span></div>
+      <p class="dim small">횡보장 = 4시간봉 추세 강도(ADX)가 25 밑 · 상승/하락장 = 추세가 있고 그 방향. 진입한 때의 장세로 나눠요.</p>
+      <div class="bt-reg">${['up', 'down', 'range'].map((k) => { const g = r.perRegime[k]; return `<div><b>${bt.REGIMES[k]}</b><small>기간의 ${g.share.toFixed(0)}%</small><span class="${g.pnl >= 0 ? 'up' : 'down'}">${g.n ? signed(g.pnl) : '-'}</span><small>${g.n}회 · 승률 ${rate(g)}%</small></div>`; }).join('')}</div>
+      ${(() => { const ks = ['up', 'down', 'range'].filter((k) => r.perRegime[k].n >= 5); if (!ks.length) return ''; const worst = ks.reduce((a, k) => (r.perRegime[k].pnl < r.perRegime[a].pnl ? k : a)); const best = ks.reduce((a, k) => (r.perRegime[k].pnl > r.perRegime[a].pnl ? k : a)); return `<p class="dim small">이 설정은 <b>${bt.REGIMES[best]}</b>에서 가장 잘 벌고 <b>${bt.REGIMES[worst]}</b>에서 가장 약해요.${r.perRegime.range.n >= 5 ? ` 횡보장 손익 ${signed(r.perRegime.range.pnl)}${r.perRegime.range.pnl >= 0 ? ' — 횡보장에서도 벌었어요.' : ' — 횡보장에선 잃었어요.'}` : ''}</p>`; })()}
+    </section>
     <section class="card"><div class="card-h"><b>코인별</b></div><div class="bt-grid">
       ${Object.entries(r.perSym).map(([sym, g]) => `<span>${short(sym)}</span><b><i class="${g.pnl >= 0 ? 'up' : 'down'}">${signed(g.pnl)}</i> · 승률 ${rate(g)}% · ${g.n}회</b>`).join('') || '<span>거래 없음</span><b></b>'}
     </div></section>
