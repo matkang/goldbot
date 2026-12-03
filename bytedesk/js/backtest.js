@@ -7,7 +7,7 @@ import { tpPrice, fixedSlPrice, autoSlPrice, indicators, ruleSignal, atrExits } 
 
 export const FEE = 0.00055;
 const MMR = 0.005;
-export const TF_MS = { 5: 300e3, 15: 900e3, 60: 3600e3 };
+export const TF_MS = { 1: 60e3, 5: 300e3, 15: 900e3, 60: 3600e3, 240: 14400e3 };
 const DAY = 86400e3;
 
 // ── 데이터 받기 ───────────────────────────────────────────────

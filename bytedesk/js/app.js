@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -657,7 +657,7 @@ function renderAuto() {
   if (run) {
     const left = Math.max(0, S.run.until - Date.now());
     const trades = Object.entries(S.run.trades || {});
-    body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${a.tf === '15' ? '15분봉' : '5분봉'}</p>
+    body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
       <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">${autoSummary(a)}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
@@ -665,7 +665,7 @@ function renderAuto() {
       <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
-    body = `<p class="dim">${a.tf === '15' ? '15분봉' : '5분봉'} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
+    body = `<p class="dim">${TF_NAME[a.tf || '5']} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button><button type="button" class="btn ghost" data-act="btgo">백테스트</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
@@ -876,7 +876,7 @@ const RENDER = {
         <p class="dim">사무실에서 회의 시작을 눌러 LONG/SHORT가 나오면 버튼 없이 바로 진입해요. 증거금 = 1차 증거금(%) · 배율 = 위 배율, 손절·목표 = 판정 가격. 그 코인에 이미 포지션이 있으면 건너뛰어요.</p>
         <p class="warn">모의+실전은 실제 돈으로 바로 주문돼요.</p></section>
       <section class="card"><div class="card-h"><b>판단하는 봉</b></div>
-        <div class="seg" id="tfseg"><button type="button" data-atf="5" class="${(a.tf || '5') === '5' ? 'on' : ''}">5분봉</button><button type="button" data-atf="15" class="${a.tf === '15' ? 'on' : ''}">15분봉</button></div>
+        <div class="seg" id="tfseg"><button type="button" data-atf="5" class="${(a.tf || '5') === '5' ? 'on' : ''}">5분봉</button><button type="button" data-atf="15" class="${a.tf === '15' ? 'on' : ''}">15분봉</button><button type="button" data-atf="60" class="${a.tf === '60' ? 'on' : ''}">1시간봉</button></div>
         <p class="dim">이 봉이 닫힐 때마다 신호·물타기를 판단해요. 백테스트에서 좋았던 쪽을 고르세요.</p></section>
       <section class="card"><div class="card-h"><b>진입 규칙 (지표 신호일 때)</b></div>
         <select id="f-rule">${Object.entries(RULES).map(([k, v]) => `<option value="${k}" ${(a.rule || 'rsibb') === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select>
@@ -1350,7 +1350,7 @@ function renderBtOut() {
     <section class="card"><div class="card-h"><b>월별 수익률</b></div>
       ${r.monthly.map((m) => `<div class="bt-mon"><span>${m.k}</span><i><em class="${m.ret >= 0 ? 'pos' : 'neg'}" data-w="${Math.max(2, (Math.abs(m.ret) / maxM) * 100).toFixed(0)}"></em></i><b class="${m.ret >= 0 ? 'up' : 'down'}">${signed(m.ret, 1)}%</b></div>`).join('')}
     </section>
-    ${x.name !== '지금 설정' || (V.tf !== curTf && V.tf !== '60') ? `<button type="button" class="btn primary big" data-bapply="${V.pick}">이 설정을 오토 모드에 쓰기${V.tf !== curTf && V.tf !== '60' ? ` (${V.tf}분봉으로)` : ''}</button>` : ''}
+    ${x.name !== '지금 설정' || V.tf !== curTf ? `<button type="button" class="btn primary big" data-bapply="${V.pick}">이 설정을 오토 모드에 쓰기${V.tf !== curTf ? ` (${TF_NAME[V.tf]}으로)` : ''}</button>` : ''}
     <details class="card"><summary><b>거래 목록 (최근 100개)</b></summary>
       <div class="bt-list">${r.trades.slice(-100).reverse().map((t) => `<div><span>${new Date(t.openT).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><span>${short(t.sym)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차</span><span>${t.reason}</span><b class="${t.pnl >= 0 ? 'up' : 'down'}">${signed(t.pnl)} (${signed(t.roe, 0)}%)</b></div>`).join('')}</div>
     </details>`;
@@ -1387,11 +1387,10 @@ function drawBtCurve(r) {
 async function applyVariant(i) {
   const V = btUi.view;
   const v = V.runs[i];
-  const tf = V.tf === '60' ? (S.settings.auto.tf || '5') : V.tf;
+  const tf = V.tf;
   const lines = [`'${v.name}' 설정을 오토 모드에 넣어요.`];
-  if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${tf}분봉으로 바꿔요(백테스트와 같게).`);
+  if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${TF_NAME[tf]}으로 바꿔요(백테스트와 같게).`);
   if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 프로 모드(날씨별 배율)는 꺼요.');
-  if (V.tf === '60') lines.push('오토 모드는 1시간봉을 지원하지 않아 봉은 그대로 둬요.');
   if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
   lines.push('과거에 좋았다고 앞으로도 좋다는 보장은 없어요.');
   if (!(await confirmSheet('이 설정 쓰기', lines, '적용'))) return;

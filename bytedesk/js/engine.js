@@ -153,7 +153,8 @@ async function finish(sym) {
 export function onBarClose(sym, barT) {
   if (!active || !S.run || !S.run.on || !S.run.symbols.includes(sym)) return;
   // 15분봉 오토: 5분봉 세 개가 닫혀 15분봉이 닫힐 때만 판단
-  if ((S.settings.auto.tf || '5') === '15' && barT !== undefined && (barT + 300e3) % 900e3 !== 0) return;
+  const tfMs = { 5: 300e3, 15: 900e3, 60: 3600e3 }[S.settings.auto.tf || '5'] || 300e3;
+  if (tfMs > 300e3 && barT !== undefined && (barT + 300e3) % tfMs !== 0) return; // 큰 봉이 닫힐 때만
   serial(sym, () => step(sym));
 }
 
@@ -168,10 +169,11 @@ function levFor(sym) {
 async function step(sym) {
   if (!S.run.on) return;
   const cfg = S.settings.auto;
-  const bars = (cfg.tf || '5') === '15' && barsFn ? await barsFn(sym, '15') : S.bars[sym];
+  const tf = cfg.tf || '5';
+  const bars = tf !== '5' && barsFn ? await barsFn(sym, tf) : S.bars[sym];
   // 1시간봉 큰 흐름이 필요한 규칙이면 닫힌 1시간봉을 받아 판단
   let htf = null;
-  if (needsHtf(cfg) && barsFn) { try { htf = htfTrend(await barsFn(sym, '60')); } catch { /* 없으면 이 봉의 EMA200으로 */ } }
+  if (needsHtf(cfg) && barsFn) { try { htf = htfTrend(await barsFn(sym, tf === '60' ? '240' : '60')); /* 1시간봉 오토면 4시간봉 흐름(백테스트와 같게) */ } catch { /* 없으면 이 봉의 EMA200으로 */ } }
   const an = analyze(bars, cfg, htf);
   if (!an) return;
   await refreshFn();
