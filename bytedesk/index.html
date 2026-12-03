@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.bybit.com https://api-demo.bybit.com https://api-testnet.bybit.com wss://stream.bybit.com wss://stream-demo.bybit.com wss://stream-testnet.bybit.com https://api.alternative.me https://api.github.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.bybit.com https://api-demo.bybit.com https://api-testnet.bybit.com wss://stream.bybit.com wss://stream-demo.bybit.com wss://stream-testnet.bybit.com https://api.alternative.me https://api.github.com https://ywpdwcnzkykbbqocgzew.supabase.co; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>바이트데스크</title>
   <meta name="description" content="로봇 직원들이 일하는 바이비트 자동매매 사무실">
@@ -39,6 +39,10 @@
   <section class="screen" data-screen="backtest" hidden>
     <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>백테스트</h1></header>
     <div class="screen-body" id="backtest-body"></div>
+  </section>
+  <section class="screen" data-screen="cloud" hidden>
+    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>24시간 서버</h1></header>
+    <div class="screen-body" id="cloud-body"></div>
   </section>
   <section class="screen" data-screen="sync" hidden>
     <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>기기 연동</h1></header>

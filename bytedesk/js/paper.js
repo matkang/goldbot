@@ -8,7 +8,9 @@ const FEE = 0.00055;
 const MMR = 0.005;
 const KEY = 'paper';
 
-let st = null; // { start, balance, pos: {sym: {...}}, levs: {}, hist: [], at }
+let st = null;
+let remote = null; // 24시간 서버 연결 중이면 주문을 서버에서 실행: (fn, args) => 결과
+export function setRemote(fn) { remote = fn; } // { start, balance, pos: {sym: {...}}, levs: {}, hist: [], at }
 let priceOf = () => 0;
 let onChange = () => {};
 
@@ -22,6 +24,7 @@ export async function load(getPrice, changed) {
 async function save() { st.at = Date.now(); await store.set(KEY, st); }
 
 export async function reset(start = 10000) {
+  if (remote) { await remote('reset', { start }); return; }
   st = { start, balance: start, pos: {}, levs: {}, hist: [], at: Date.now() };
   await save();
   onChange();
@@ -112,9 +115,10 @@ export function createPaperClient() {
       return { equity: st.balance + upl, available: Math.max(0, st.balance - usedMargin()), upl, usdt: st.balance };
     },
     async positions() { return Object.entries(st.pos).map(([sym, p]) => view(sym, p)); },
-    async setLeverage(sym, lev) { st.levs[sym] = Number(lev); await save(); },
+    async setLeverage(sym, lev) { if (remote) { await remote('setLeverage', { symbol: sym, lev }); return; } st.levs[sym] = Number(lev); await save(); },
     async setMarginMode() {},
     async marketOrder({ symbol, side, qty, reduceOnly = false, tp, sl }) {
+      if (remote) return remote('marketOrder', { symbol, side, qty: Number(qty), reduceOnly, tp, sl });
       qty = Number(qty);
       const price = priceOf(symbol);
       if (!price) throw new Error('시세를 아직 못 받았어요');
@@ -151,6 +155,7 @@ export function createPaperClient() {
       return { orderId: `paper-${Date.now()}` };
     },
     async setTpSl(symbol, { tp, sl }) {
+      if (remote) return remote('setTpSl', { symbol, tpsl: { tp, sl } });
       const p = st.pos[symbol];
       if (!p) throw new BybitError(110017, '포지션이 없어요', 'paper');
       if (tp !== undefined) p.tp = Number(tp) || 0;

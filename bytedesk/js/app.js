@@ -6,13 +6,14 @@ import * as paper from './paper.js';
 import * as sync from './sync.js';
 import * as bt from './backtest.js';
 import * as cw from './closewatch.js';
+import * as cloud from './cloud.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.10.1';
+const VERSION = '2.0.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -220,7 +221,7 @@ function onTicker(sym, d, type) {
   if (d.lowPrice24h) t.low24 = +d.lowPrice24h;
   if (d.openInterestValue) t.oiValue = +d.openInterestValue;
   S.tickers[sym] = t;
-  if (S.mode === 'paper' && t.last && sync.isLeader()) paper.onPrice(sym, t.last); // 연동 중이면 작동 기기만 체결
+  if (S.mode === 'paper' && t.last && sync.isLeader() && !cloud.enabled()) paper.onPrice(sym, t.last); // 연동 중이면 작동 기기만, 서버 연결 중이면 서버가 체결
   if (t.last) engine.tickerArrived(sym);
   if (type === 'snapshot' || sym === ui.sym) emitThrottled();
 }
@@ -274,6 +275,7 @@ async function setMode(mode) {
   cw.resetFirst();
   store.lsSet('tradeMode', mode);
   await applyMode();
+  applyRole();
   if (sync.enabled()) { if (sync.isLeader()) sync.push(); else sync.claim(); }
   toast(mode === 'paper' ? '모의 투자로 바꿨어요' : '실전으로 바꿨어요 — 실제 돈으로 주문돼요');
   route();
@@ -305,7 +307,7 @@ function tradeStats(list, base) {
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────
-const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync', 'backtest'];
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync', 'backtest', 'cloud'];
 function route() {
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
@@ -331,13 +333,15 @@ function renderStrip() {
   else bal = S.err || '잔고 불러오는 중…';
   s.innerHTML = `<span class="mode-sw"><button type="button" data-m="paper" class="${S.mode === 'paper' ? 'on' : ''}">모의</button><button type="button" data-m="live" class="${S.mode === 'live' ? 'on live' : ''}">실전</button></span>
     <span class="bal">${esc(bal)}</span>
-    ${sync.enabled() ? `<button type="button" class="sync-b ${sync.isLeader() ? 'lead' : 'view'}" data-sync="1">${sync.isLeader() ? '⇄작동' : '⇄보기'}</button>` : ''}
+    ${cloud.enabled() ? `<button type="button" class="sync-b ${(cloud.info.beat && Date.now() - cloud.info.beat.at < 120e3) ? 'lead' : 'view'}" data-cloud="1">☁서버</button>` : ''}
+    ${sync.enabled() && !cloud.enabled() ? `<button type="button" class="sync-b ${sync.isLeader() ? 'lead' : 'view'}" data-sync="1">${sync.isLeader() ? '⇄작동' : '⇄보기'}</button>` : ''}
     <span class="dots"><i class="d ${dot(S.wsPub)}" title="시세"></i>${S.mode === 'live' && S.key ? `<i class="d ${S.wsPriv === 'open' ? 'ok' : 'bad'}" title="계정"></i>` : ''}</span>`;
   s.hidden = false;
   s.onclick = (e) => {
     const b = e.target.closest('[data-m]');
     if (b) { setMode(b.dataset.m); return; }
     if (e.target.closest('[data-sync]')) { go('sync'); return; }
+    if (e.target.closest('[data-cloud]')) { go('cloud'); return; }
     if (S.mode === 'live' && !S.key) go('keys');
   };
 }
@@ -746,7 +750,7 @@ function renderAuto() {
       <p class="dim">${autoSummary(a)}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
       ${!sync.isLeader() ? `<p class="warn">⇄ 지금 ${esc(sync.info.other || '다른 기기')}에서 오토 모드가 돌고 있어요. 이 기기는 보기만 해요. 여기서 주문하거나 멈추면 이 기기가 넘겨받아요.</p>` : ''}
-      <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
+      ${serverRuns() ? `<p class="dim">☁ 24시간 서버가 1분마다 판단해요 — 폰·패드를 꺼도 계속돼요 · ${beatText()}</p>` : `<p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>`}
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
     body = `<p class="dim">${TF_NAME[a.tf || '5']} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
@@ -865,6 +869,7 @@ const RENDER = {
       <button type="button" data-go="paper"><b>모의 투자</b><span>${S.mode === 'paper' ? '사용 중 · ' : ''}시작 금액·초기화</span></button>
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
+      <button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : '폰·패드를 꺼도 모의 투자·오토 모드가 계속 돌아요'}</span></button>
       <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
@@ -1168,8 +1173,55 @@ const RENDER = {
     };
   },
 
+  cloud() {
+    const el = screenBody('cloud');
+    if (!cloud.enabled()) {
+      el.innerHTML = `<section class="card guide"><div class="card-h"><b>☁ 24시간 서버</b></div>
+        <p class="dim">로그인하면 서버(Supabase, 서울)가 1분마다 <b>모의 투자의 익절·손절·청산</b>을 확인하고 <b>오토 모드</b>를 돌려요. 폰과 패드를 다 꺼도 계속돼요. 아이폰·아이패드에서 같은 계정으로 로그인하면 같은 화면을 봐요.</p>
+        <p class="dim small">실전(바이비트 키)은 아직 이 기기에서만 돌아요 — 키는 서버로 보내지 않아요.</p>
+        <label class="field col"><span>이메일</span><input id="cl-email" class="sy-in" type="email" autocomplete="username" autocapitalize="off" value="${esc(store.lsGet('cloudEmail', ''))}"></label>
+        <label class="field col"><span>비밀번호 (8자 이상)</span><input id="cl-pw" class="sy-in" type="password" autocomplete="current-password"></label>
+        <div class="row2"><button type="button" class="btn ghost" data-act="clsignup">계정 만들기(처음 한 번)</button><button type="button" class="btn primary" data-act="cllogin">로그인</button></div>
+        <p class="dim small">이 서버는 형 한 사람만 쓰게 잠겨 있어요(계정은 하나만 만들 수 있어요). 처음 로그인한 기기의 모의 계좌·설정·기록이 서버로 올라가요. 그다음 기기는 서버 걸 받아와요.</p></section>`;
+    } else {
+      const b = cloud.info.beat;
+      el.innerHTML = `<section class="card"><div class="card-h"><b>☁ 24시간 서버</b><span class="tag">연결됨</span></div>
+        <p>${esc(cloud.email())}</p>
+        <p class="dim" id="cl-beat">${beatText()}${b && b.ms ? ` · 처리 ${(b.ms / 1000).toFixed(1)}초` : ''}${cloud.info.err ? ` · ⚠ ${esc(cloud.info.err)}` : ''}</p>
+        <ul class="dim tight"><li>모의 투자: 주문·익절·손절·청산·오토 모드를 서버가 처리해요(1분마다 확인 — 익절·손절은 최대 1분 늦게 잡힐 수 있어요).</li>
+        <li>이 기기는 4초마다 서버 결과를 받아 보여줘요. 주문·설정·오토 켜기/끄기는 서버로 보내요.</li>
+        <li>실전: 바이비트 키가 이 기기에만 있어서 실전 오토는 지금처럼 이 기기에서 돌아요.</li>
+        <li>깃허브 기기 연동은 서버 연결 중엔 쉬어요(서버가 대신 맞춰줘요).</li></ul>
+        <button type="button" class="btn danger" data-act="cllogout">로그아웃</button></section>`;
+    }
+    el.onclick = async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const act2 = b.dataset.act;
+      if (act2 === 'cllogin' || act2 === 'clsignup') {
+        const mail = $('#cl-email').value.trim();
+        const pw = $('#cl-pw').value;
+        if (!mail || !pw) { toast('이메일과 비밀번호를 넣어주세요', true); return; }
+        store.lsSet('cloudEmail', mail);
+        b.disabled = true; b.textContent = '연결하는 중…';
+        try {
+          if (act2 === 'clsignup') await cloud.signup(mail, pw); else await cloud.login(mail, pw);
+          if (S.run && S.run.on && S.mode === 'paper') log('info', null, '서버 연결 — 모의 오토 모드는 이제 서버가 이어서 돌려요');
+          const r = await cloud.start({ applied: onRemote, status: cloudStatus }, { firstTime: true });
+          toast(r.imported ? '서버에 연결했어요 — 이 기기 데이터를 서버로 올렸어요' : '서버에 연결했어요 — 서버 데이터를 받아왔어요');
+          setTimeout(() => location.reload(), 900);
+        } catch (err) { toast(err.message, true); RENDER.cloud(); }
+      } else if (act2 === 'cllogout') {
+        if (!(await confirmSheet('로그아웃', ['이 기기만 서버에서 빠져요. 서버는 계속 돌아요(오토 모드도). 이 기기엔 마지막으로 받은 데이터가 남아요.'], '로그아웃', true))) return;
+        cloud.logout(); toast('로그아웃했어요');
+        setTimeout(() => location.reload(), 600);
+      }
+    };
+  },
+
   sync() {
     const el = screenBody('sync');
+    if (cloud.enabled()) { el.innerHTML = '<section class="card"><p>☁ 24시간 서버에 연결돼 있어서 깃허브 기기 연동은 쉬어요. 같은 서버 계정으로 로그인한 기기끼리 자동으로 맞춰져요.</p></section>'; el.onclick = null; return; }
     if (!sync.enabled()) {
       el.innerHTML = `<section class="card guide"><div class="card-h"><b>아이폰·아이패드 같이 보기</b></div>
         <p class="dim">설정·모의 잔액·포지션·오토 모드·매매 기록을 형 깃허브의 <b>비공개 저장소(Gist)</b> 하나에 올려서 두 기기가 같은 걸 보게 해요. 실전 바이비트 키는 옮기지 않아요(기기마다 따로 연결).</p>
@@ -1508,6 +1560,25 @@ async function applyVariant(i) {
   RENDER.backtest();
 }
 
+// ── 24시간 서버 ───────────────────────────────────────────────
+// 서버 연결 중: 모의는 서버가 체결·오토를 돌리고 이 기기는 보기(주문은 서버로). 실전은 키가 이 기기에만 있어 이 기기가 돌림
+function applyRole() {
+  paper.setRemote(cloud.enabled() ? cloud.paperCall : null);
+  engine.setActive(cloud.enabled() ? S.mode === 'live' : sync.isLeader());
+}
+const serverRuns = () => cloud.enabled() && S.mode === 'paper';
+function beatText() {
+  const b = cloud.info.beat;
+  if (!b || !b.at) return '서버 기록 없음';
+  const s = Math.round((Date.now() - b.at) / 1000);
+  return s < 120 ? `서버 ${s}초 전 처리` : `⚠ 서버 ${Math.round(s / 60)}분째 소식 없음`;
+}
+function cloudStatus() {
+  renderStrip();
+  const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+  if (location.hash === '#cloud' && !typing) RENDER.cloud();
+}
+
 // 다른 기기에서 바뀐 걸 받았을 때(기기 연동)
 let remoteMode = null;
 async function onRemote(d) {
@@ -1572,7 +1643,9 @@ async function boot() {
     }
   });
 
-  await sync.init({
+  if (cloud.enabled()) {
+    await cloud.start({ applied: onRemote, status: cloudStatus });
+  } else await sync.init({
     applied: onRemote,
     role: (lead) => { engine.setActive(lead); renderStrip(); if (!$('#panel-trade').hidden) renderAuto(); },
     status: () => {
@@ -1583,7 +1656,7 @@ async function boot() {
     mode: () => S.mode,
     canLead: () => !(remoteMode === 'live' && !S.key),
   });
-  engine.setActive(sync.isLeader());
+  applyRole();
   engine.init({
     refresh,
     meetingFor,

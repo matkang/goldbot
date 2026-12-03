@@ -2,9 +2,9 @@
 // "꺼낼 수 없는(non-extractable)" HMAC CryptoKey 객체로만 저장한다. 앱도 다시 꺼내 볼 수 없다.
 const DB = 'bytedesk';
 let dbp = null;
-let mem = null;
-let watcher = null; // 기기 연동이 변경을 알아채도록
-export function watch(fn) { watcher = fn; } // IndexedDB가 막힌 경우(사생활 보호 모드 등) 이번 실행 동안만
+let mem = null; // IndexedDB가 막힌 경우(사생활 보호 모드 등) 이번 실행 동안만
+const watchers = new Set(); // 기기 연동·서버 연결이 변경을 알아채도록
+export function watch(fn) { watchers.add(fn); }
 
 function open() {
   if (dbp) return dbp;
@@ -39,7 +39,7 @@ export async function get(key, fallback = null) {
 
 export async function set(key, value) {
   const db = await open();
-  if (!db) { mem.set(key, value); if (watcher) watcher(key); return; }
+  if (!db) { mem.set(key, value); for (const w of watchers) { try { w(key); } catch { /* 무시 */ } } return; }
   await new Promise((resolve, reject) => {
     const tx = db.transaction('kv', 'readwrite');
     if (value === undefined) tx.objectStore('kv').delete(key);
@@ -47,7 +47,7 @@ export async function set(key, value) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  if (watcher) { try { watcher(key); } catch { /* 무시 */ } }
+  for (const w of watchers) { try { w(key); } catch { /* 무시 */ } }
 }
 
 export const del = (key) => set(key, undefined);
