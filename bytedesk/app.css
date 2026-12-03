@@ -373,3 +373,4 @@ ul.tight { padding-left: 18px; margin: 8px 0; font-size: 12.5px; line-height: 1.
 .bt-list > div { display: grid; grid-template-columns: 1fr 1fr auto; gap: 2px 8px; font-size: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
 .bt-list > div b { grid-column: 1 / -1; text-align: right; font-weight: 600; }
 details.card summary { cursor: pointer; }
+.bt-half { display: block; font-size: 11px; color: var(--dim); margin-top: 3px; white-space: normal; } .bt-half i { font-style: normal; }

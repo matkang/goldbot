@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1312,8 +1312,9 @@ function renderBtOut() {
     const best = V.runs.reduce((bi, x, i) => (x.r.ret > V.runs[bi].r.ret ? i : bi), 0);
     html += `<section class="card"><div class="card-h"><b>설정 비교</b><span class="dim">줄을 누르면 자세히</span></div>
       <table class="bt-cmp"><thead><tr><th>설정</th><th>수익률</th><th>승률</th><th>낙폭</th><th>거래</th><th>청산</th></tr></thead><tbody>
-      ${V.runs.map((x, i) => `<tr data-bv="${i}" class="${i === V.pick ? 'sel' : ''}"><td>${i === best ? '🏆 ' : ''}${esc(x.name)}</td><td class="${x.r.ret >= 0 ? 'up' : 'down'}">${pctBig(x.r.ret)}</td><td>${x.r.rate.toFixed(0)}%</td><td class="down">-${(x.r.mdd * 100).toFixed(0)}%</td><td>${x.r.n}</td><td>${x.r.liqs}</td></tr>`).join('')}
+      ${V.runs.map((x, i) => `<tr data-bv="${i}" class="${i === V.pick ? 'sel' : ''}"><td>${i === best ? '🏆 ' : ''}${esc(x.name)}<small class="bt-half">앞 <i class="${x.r.halves[0].ret >= 0 ? 'up' : 'down'}">${pctBig(x.r.halves[0].ret)}</i> · 뒤 <i class="${x.r.halves[1].ret >= 0 ? 'up' : 'down'}">${pctBig(x.r.halves[1].ret)}</i>${x.r.halves[0].ret > 0 && x.r.halves[1].ret > 0 ? ' ✅' : ''}</small></td><td class="${x.r.ret >= 0 ? 'up' : 'down'}">${pctBig(x.r.ret)}</td><td>${x.r.rate.toFixed(0)}%</td><td class="down">-${(x.r.mdd * 100).toFixed(0)}%</td><td>${x.r.n}</td><td>${x.r.liqs}</td></tr>`).join('')}
       </tbody></table>
+      <p class="dim small">앞·뒤 = 기간을 반으로 나눈 앞 절반·뒤 절반 수익률. ✅ = 두 구간 다 플러스(운이 아닐 가능성이 큼).</p>
       <p class="dim small">낙폭 = 최대 낙폭, 가장 높았던 자산에서 가장 많이 떨어졌던 폭. 수익률이 비슷하면 낙폭이 작은 쪽이 더 안전해요.</p></section>`;
   }
   const x = V.runs[V.pick];
