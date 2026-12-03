@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.6.0';
+const VERSION = '2.6.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -622,6 +622,8 @@ function renderPosBox() {
   const ago = m ? (age < 60e3 ? '방금' : age < 3600e3 ? `${Math.floor(age / 60e3)}분 전` : `${Math.floor(age / 3600e3)}시간 전`) : '';
   const stale = age > 30 * 60e3; // 30분 넘은 판정으로는 진입 버튼을 안 보임
   const passed = isPassed(ui.sym, m);
+  // 포지션 없이 30분 넘은 판정은 박스째 숨김(차트 진입·손절·목표선도)
+  if (!p && m && stale) { vm.innerHTML = ''; return; }
   if (!p && m && m.plan && passed) {
     vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">패스</b><span>회의 판정(${ago}) ${m.final === 'long' ? '롱' : '숏'} — 이번 판정은 넘겼어요</span></div></div><button type="button" class="btn ghost" data-act="unpass">되돌리기</button>`;
     return;
@@ -720,7 +722,7 @@ async function drawChart() {
     if (sym !== ui.sym) return;
   }
   const m = S.meets[sym] || null;
-  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan && !isPassed(sym, m) ? m.plan : null });
+  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan && !isPassed(sym, m) && Date.now() - (m.decidedAt || 0) <= 30 * 60e3 ? m.plan : null });
 }
 
 function updateRoe() {
