@@ -224,14 +224,15 @@ async function actHandler(req: Request) {
     const syms = [...new Set(ops.filter((o) => o.op === 'paper' && o.args && o.args.symbol).map((o) => o.args.symbol))] as string[];
     const results: unknown[] = [];
     const set: Record<string, unknown> = {};
+    const MM = await mods(); // 이 명령 처리하는 동안은 같은 앱 코드
     await withUser(uid, async (S, vals) => {
       results.length = 0;
-      if (syms.length) await fillTickers(syms);
+      if (syms.length) await fillTickers(syms, MM);
       for (const o of ops) {
         if (o.op === 'paper') {
           const fn = o.fn;
           if (!['marketOrder', 'setTpSl', 'setLeverage', 'reset'].includes(fn)) throw new Error('알 수 없는 주문');
-          if (fn === 'reset') { const { paper } = await mods(); await paper.reset(o.args.start || 10000); const st0 = paper.state(); if (!st0.since) st0.since = Date.now(); results.push({}); continue; }
+          if (fn === 'reset') { const { paper } = MM; await paper.reset(o.args.start || 10000); const st0 = paper.state(); if (!st0.since) st0.since = Date.now(); results.push({}); continue; }
           if (fn === 'setTpSl') results.push(await S.client.setTpSl(o.args.symbol, o.args.tpsl || {}));
           else if (fn === 'setLeverage') results.push(await S.client.setLeverage(o.args.symbol, o.args.lev));
           else results.push(await S.client.marketOrder(o.args));
@@ -254,8 +255,8 @@ async function actHandler(req: Request) {
           S.logs = mergeBy(S.logs, o.value, (x) => `${x.t}|${x.text}`, (a, b) => b.t - a.t, 300);
         }
       }
-    }, () => set);
-    try { const MM = await mods(); await syncPaperTrades(uid, MM.paper.state(), (x: any) => MM.state.srcOf(x)); } catch { /* 다음 처리 때 */ }
+    }, () => set, MM);
+    try { await syncPaperTrades(uid, MM.paper.state(), (x: any) => MM.state.srcOf(x)); } catch { /* 다음 처리 때 */ }
     const kv = await loadKv(uid);
     return json({ ok: true, results, kv, ...tgOut });
   } catch (e) {
@@ -282,6 +283,6 @@ Deno.serve(async (req) => {
   if (path.endsWith('/tick')) return tickHandler(req);
   if (path.endsWith('/act')) return actHandler(req);
   if (path.endsWith('/signup')) return signupHandler(req);
-  if (path.endsWith('/health')) { const { engine } = await mods(); return json({ ok: true, region: Deno.env.get('SB_REGION') || null, serverTick: typeof engine.serverTick === 'function' }); }
+  if (path.endsWith('/health')) { const { engine, commit } = await mods(); return json({ ok: true, commit, region: Deno.env.get('SB_REGION') || null, serverTick: typeof engine.serverTick === 'function' }); }
   return json({ error: 'not found' }, 404);
 });

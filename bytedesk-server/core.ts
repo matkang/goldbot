@@ -65,7 +65,7 @@ export async function saveKv(uid: string, before: Record<string, Row>, after: Re
 // ── 앱 모듈: 앱 코드(GitHub)를 그대로 씀. 어느 커밋을 쓸지는 앱과 같이 올라가는 server.json이 정함
 //    → 앱을 고쳐 올리면 서버도 5분 안에 같은 코드로 바뀜(다시 배포 안 해도 됨)
 const PIN_URL = 'https://matkang.github.io/goldbot/bytedesk/server.json';
-const DEFAULT_COMMIT = 'a678121';
+const DEFAULT_COMMIT = 'ade5344ebb8b5c19615cdd11d20d4926eae8324b';
 let M: any = null;
 let pinAt = 0;
 export async function mods() {
