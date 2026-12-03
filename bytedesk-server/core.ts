@@ -62,20 +62,76 @@ export async function saveKv(uid: string, before: Record<string, Row>, after: Re
   return true;
 }
 
-// ── 앱 모듈: GitHub에 올린 앱 코드(커밋 고정)를 그대로 씀 ─────────
-import * as store from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/store.js';
-import * as state from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/state.js';
-import * as strategy from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/strategy.js';
-import * as bybit from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/bybit.js';
-import * as paper from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/paper.js';
-import * as engine from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/engine.js';
-import * as analysis from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@d129fc3741eb6f95168c021f5014bddcd13a5f44/bytedesk/js/analysis.js';
-const M: any = { store, state, strategy, bybit, paper, engine, analysis, market: bybit.createMarket('live') };
-export async function mods() { return M; }
+// ── 앱 모듈: 앱 코드(GitHub)를 그대로 씀. 어느 커밋을 쓸지는 앱과 같이 올라가는 server.json이 정함
+//    → 앱을 고쳐 올리면 서버도 5분 안에 같은 코드로 바뀜(다시 배포 안 해도 됨)
+const PIN_URL = 'https://matkang.github.io/goldbot/bytedesk/server.json';
+const DEFAULT_COMMIT = 'a678121';
+let M: any = null;
+let pinAt = 0;
+export async function mods() {
+  if (M && Date.now() - pinAt < 5 * 60e3) return M;
+  pinAt = Date.now();
+  let commit = M ? M.commit : DEFAULT_COMMIT;
+  try {
+    const r = await fetch(`${PIN_URL}?t=${Date.now()}`, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) { const j = await r.json(); if (j && /^[0-9a-f]{7,40}$/.test(j.commit)) commit = j.commit; }
+  } catch { /* 못 받으면 쓰던 것 그대로 */ }
+  if (M && M.commit === commit) return M;
+  const base = `https://cdn.jsdelivr.net/gh/matkang/goldbot@${commit}/bytedesk/js/`;
+  try {
+    const [store, state, strategy, bybit, paper, engine, analysis] = await Promise.all(
+      ['store', 'state', 'strategy', 'bybit', 'paper', 'engine', 'analysis'].map((n) => import(`${base}${n}.js`)),
+    );
+    M = { commit, store, state, strategy, bybit, paper, engine, analysis, market: bybit.createMarket('live') };
+  } catch (e) {
+    if (!M) throw e; // 새 커밋을 못 불러오면 쓰던 것 유지
+  }
+  return M;
+}
+
+// ── 텔레그램 ──────────────────────────────────────────────────
+export async function getNotify(uid: string) {
+  const rows = await rest(`/rest/v1/notify?user_id=eq.${uid}&select=*`);
+  return rows && rows[0] ? rows[0] : null;
+}
+export async function putNotify(uid: string, patch: Record<string, unknown>) {
+  await rest('/rest/v1/notify?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: uid, ...patch }) });
+}
+export async function tgCall(token: string, method: string, body: Record<string, unknown> = {}) {
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.description || `텔레그램 오류 ${r.status}`);
+  return j.result;
+}
+export async function tgSend(n: any, text: string) {
+  if (!n || !n.tg_token || !n.tg_chat) return;
+  try { await tgCall(n.tg_token, 'sendMessage', { chat_id: n.tg_chat, text, disable_web_page_preview: true }); } catch { /* 알림 실패는 매매에 영향 없음 */ }
+}
+
+// ── 끝난 거래 기록(개수 제한 없음) ────────────────────────────
+export async function lastTradeAt(uid: string, mode: string) {
+  const rows = await rest(`/rest/v1/trades?user_id=eq.${uid}&mode=eq.${mode}&select=at&order=at.desc&limit=1`);
+  return rows && rows[0] ? Number(rows[0].at) : 0;
+}
+export async function putTrades(rows: any[]) {
+  if (!rows.length) return;
+  await rest('/rest/v1/trades?on_conflict=user_id,mode,sym,at', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+}
+// 모의 계좌 기록(hist)에서 아직 안 올린 것만 올림
+export async function syncPaperTrades(uid: string, st: any, srcOf: (x: any) => string) {
+  if (!st || !st.hist || !st.hist.length) return [];
+  const last = await lastTradeAt(uid, 'paper');
+  const fresh = st.hist.filter((h: any) => Number(h.at) > last);
+  await putTrades(fresh.map((h: any) => ({
+    user_id: uid, mode: 'paper', sym: h.symbol, at: Math.round(h.at), side: h.side, pnl: h.pnl, roe: h.roe, reason: h.reason,
+    src: srcOf({ symbol: h.symbol, openedAt: h.openedAt, at: h.at }), lev: h.lev, entry: h.avg, exit: h.exit, qty: h.qty, opened_at: h.openedAt ? Math.round(h.openedAt) : null,
+  })));
+  return fresh;
+}
 
 // 바이비트 시세(REST) → 앱의 S.tickers 모양
-export async function fillTickers(syms: string[]) {
-  const { state, market } = await mods();
+export async function fillTickers(syms: string[], Mx?: any) {
+  const { state, market } = Mx || await mods();
   const S = state.S;
   await Promise.all(syms.map(async (sym) => {
     try {
@@ -89,8 +145,8 @@ export async function fillTickers(syms: string[]) {
 }
 
 // 사용자 상태를 앱 모듈(S·모의 계좌)에 올림
-export async function prime(vals: Record<string, unknown>) {
-  const { store, state, paper, market, strategy } = await mods();
+export async function prime(vals: Record<string, unknown>, Mx: any) {
+  const { store, state, paper, market, strategy } = Mx;
   for (const k of KEYS) await store.set(k, vals[k] === undefined || vals[k] === null ? undefined : structuredClone(vals[k]));
   const S = state.S;
   Object.assign(S, { mode: 'paper', key: null, positions: [], wallet: null, tickers: {}, bars: {}, live: {}, analysis: {}, err: null, market });
@@ -103,21 +159,22 @@ export async function prime(vals: Record<string, unknown>) {
   return S;
 }
 
-export async function snapshot() {
-  const { state, paper } = await mods();
+export async function snapshot(Mx: any) {
+  const { state, paper } = Mx;
   const S = state.S;
   return { paper: paper.state(), run: S.run ?? null, logs: S.logs, tags: S.tags, meets: S.meets };
 }
 
 // 사용자 하나를 처리(동시에 고친 게 있으면 새로 읽어서 다시)
-export async function withUser(uid: string, work: (S: any, vals: Record<string, unknown>) => Promise<unknown>, extra: (vals: Record<string, unknown>) => Record<string, unknown> = () => ({})) {
+export async function withUser(uid: string, work: (S: any, vals: Record<string, unknown>) => Promise<unknown>, extra: (vals: Record<string, unknown>) => Record<string, unknown> = () => ({}), Mx?: any) {
+  const MM = Mx || await mods(); // 한 번 처리하는 동안은 같은 앱 코드
   for (let i = 0; i < 4; i += 1) {
     const before = await loadKv(uid);
     const vals: Record<string, unknown> = {};
     for (const [k, r] of Object.entries(before)) vals[k] = r.value;
-    const S = await prime(vals);
+    const S = await prime(vals, MM);
     const result = await work(S, vals);
-    const after = { ...(await snapshot()), ...extra(vals) };
+    const after = { ...(await snapshot(MM)), ...extra(vals) };
     if (await saveKv(uid, before, after)) return { result, after };
   }
   throw new Error('다른 처리와 겹쳐서 저장하지 못했어요 — 잠시 뒤 다시 해주세요');

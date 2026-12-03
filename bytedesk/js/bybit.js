@@ -237,6 +237,13 @@ export function createClient(key) {
         throw e;
       }
     },
+    async closedPnlRange(startTime, endTime, cursor = '') {
+      const r = await call('GET', '/v5/position/closed-pnl', { category: 'linear', startTime: String(startTime), endTime: String(endTime), limit: '100', ...(cursor ? { cursor } : {}) });
+      return {
+        cursor: r.nextPageCursor || '',
+        list: r.list.map((x) => ({ symbol: x.symbol, side: x.side === 'Buy' ? 'short' : 'long', qty: +x.qty, entry: +x.avgEntryPrice, exit: +x.avgExitPrice, pnl: +x.closedPnl, lev: +x.leverage, at: +x.updatedTime })),
+      };
+    },
     async closedPnl(limit = 50) {
       const r = await call('GET', '/v5/position/closed-pnl', { category: 'linear', limit: String(Math.min(100, limit)) });
       return r.list.map((x) => ({

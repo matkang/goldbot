@@ -25,7 +25,7 @@ async function save() { st.at = Date.now(); await store.set(KEY, st); }
 
 export async function reset(start = 10000) {
   if (remote) { await remote('reset', { start }); return; }
-  st = { start, balance: start, pos: {}, levs: {}, hist: [], at: Date.now() };
+  st = { start, balance: start, pos: {}, levs: {}, hist: [], at: Date.now(), since: Date.now() };
   await save();
   onChange();
 }

@@ -1,6 +1,6 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
 // 바이트데스크 서버 — /bd/tick(1분마다, 크론) · /bd/act(앱 명령, 로그인 필요) · /bd/signup(계정 만들기) · /bd/health
-import { rest, secret, mods, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser } from './core.ts';
+import { rest, secret, mods, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades } from './core.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
@@ -14,9 +14,55 @@ async function fearGreed() {
   return fngCache.v;
 }
 
+const fmtN = (v: number, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
+const sgn = (v: number, d = 2) => `${v >= 0 ? '+' : ''}${fmtN(v, d)}`;
+const SRC: Record<string, string> = { rule: '규칙', office: '회의', manual: '수동' };
+const kstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+
+// 이번 처리 전후 모의 계좌를 비교해 텔레그램 알림 문장 만들기
+function events(before: any, after: any, srcOf: (x: any) => string, short: (s: string) => string, logs: any[], runBefore: any, runAfter: any) {
+  const out: string[] = [];
+  const b = (before && before.pos) || {};
+  const a = (after && after.pos) || {};
+  const lastAt = before && before.hist && before.hist[0] ? before.hist[0].at : 0;
+  for (const h of ((after && after.hist) || []).filter((x: any) => x.at > lastAt).reverse()) {
+    const icon = h.reason === '청산' ? '💥' : h.pnl >= 0 ? '🟢' : '🔴';
+    out.push(`${icon} [모의] ${short(h.symbol)} ${h.side === 'long' ? '롱' : '숏'} ${h.reason || '종료'} · 손익 ${sgn(h.pnl)} USDT (${sgn(h.roe, 1)}%) · ${SRC[srcOf({ symbol: h.symbol, openedAt: h.openedAt, at: h.at })] || '수동'}`);
+  }
+  for (const [sym, p] of Object.entries(a) as [string, any][]) {
+    const o = b[sym];
+    const im = (p.size * p.avg) / p.lev;
+    if (!o || o.side !== p.side) out.push(`🔔 [모의] ${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 진입 · ${p.lev}배 · 증거금 ${fmtN(im)} USDT · ${SRC[srcOf({ symbol: sym, openedAt: p.openedAt, at: Date.now() })] || '수동'}${p.tp ? ` · 익절 ${p.tp}` : ''}${p.sl ? ` · 손절 ${p.sl}` : ''}`);
+    else if (p.size > o.size * 1.001) out.push(`➕ [모의] ${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 추가 진입 · 증거금 합계 ${fmtN(im)} USDT`);
+  }
+  if (runBefore && runBefore.on && runAfter && !runAfter.on) {
+    const why = (logs.find((l: any) => /오토 모드 멈춤/.test(l.text)) || {}).text || '오토 모드 멈춤';
+    out.push(`⏹ ${why}`);
+  }
+  return out;
+}
+
+async function dailySummary(uid: string, n: any, st: any, run: any) {
+  const now = Date.now();
+  const today = kstDay(now);
+  const hourKst = new Date(now + 9 * 3600e3).getUTCHours();
+  if (hourKst < 9 || n.last_daily === today) return;
+  const ystart = Date.parse(`${kstDay(now - 86400e3)}T00:00:00+09:00`);
+  const yend = ystart + 86400e3;
+  const rows = await rest(`/rest/v1/trades?user_id=eq.${uid}&mode=eq.paper&at=gte.${ystart}&at=lt.${yend}&select=pnl`);
+  const cnt = rows.length; const wins = rows.filter((r: any) => r.pnl > 0).length; const pnl = rows.reduce((s: number, r: any) => s + Number(r.pnl), 0);
+  const pos = st && st.pos ? Object.keys(st.pos).length : 0;
+  await tgSend(n, `📊 어제(${kstDay(ystart).slice(5).replace('-', '/')}) 모의 성적\n거래 ${cnt}회${cnt ? ` · 승 ${wins} 패 ${cnt - wins} (${Math.round((wins / cnt) * 100)}%)` : ''} · 손익 ${sgn(pnl)} USDT\n잔고 ${fmtN(st ? st.balance : 0)} USDT · 열린 포지션 ${pos}개 · 오토 ${run && run.on ? '켜짐' : '꺼짐'}`);
+  await putNotify(uid, { last_daily: today });
+}
+
 async function processUser(uid: string) {
   const t0 = Date.now();
-  const { state, paper, engine, analysis, strategy, market } = await mods();
+  const M = await mods();
+  const { state, paper, engine, analysis, strategy, market } = M;
+  const kv0 = await loadKv(uid);
+  const paperBefore = kv0.paper ? structuredClone(kv0.paper.value) : null;
+  const runBefore = kv0.run ? kv0.run.value : null;
   const closedOnly = (bars: any[], ms: number) => bars.filter((b) => b.t + ms <= Date.now());
   const TF: Record<string, number> = { 1: 60e3, 5: 300e3, 15: 900e3, 60: 3600e3, 240: 14400e3 };
   let note = '';
@@ -26,7 +72,7 @@ async function processUser(uid: string) {
     const run = S.run && S.run.on && (S.run.env || 'paper') === 'paper' ? S.run : null;
     const syms = [...new Set([...Object.keys(st.pos), ...(run ? run.symbols : [])])];
     if (!syms.length) return { idle: true };
-    await fillTickers(syms);
+    await fillTickers(syms, M);
 
     // ① 지난 1분 동안의 고가·저가로 익절·손절·청산 확인(1분봉) → 그다음 지금 가격
     for (const sym of Object.keys(st.pos)) {
@@ -80,8 +126,23 @@ async function processUser(uid: string) {
     engine.init({ refresh, meetingFor, barsFor, officePlan }, false);
     await engine.serverTick();
     return { auto: true };
-  }, () => ({}));
+  }, () => ({}), M);
   note = JSON.stringify(result);
+  // 끝난 거래 기록 · 텔레그램
+  const st2 = paper.state();
+  const srcOf = (x: any) => state.srcOf(x);
+  try { await syncPaperTrades(uid, st2, srcOf); } catch { /* 다음 번에 */ }
+  try {
+    const n = await getNotify(uid);
+    if (n && n.tg_token && n.tg_chat) {
+      const o = n.opts || {};
+      const ev = events(paperBefore, st2, srcOf, strategy.short, state.S.logs || [], runBefore, state.S.run)
+        .filter((t) => (t.startsWith('🔔') || t.startsWith('➕') ? o.open !== false : o.close !== false));
+      for (const t of ev) await tgSend(n, t);
+      if (n.down_alert_at) { await tgSend(n, '✅ 바이트데스크 서버가 다시 정상으로 돌아가요'); await putNotify(uid, { down_alert_at: null }); }
+      if (o.daily !== false) await dailySummary(uid, n, st2, state.S.run);
+    }
+  } catch { /* 알림 실패는 매매에 영향 없음 */ }
   // 서버가 살아 있다는 표시(앱 화면에 '서버 마지막 처리'로 보임)
   const kv = await loadKv(uid);
   await saveKv(uid, kv, { beat: { at: Date.now(), ms: Date.now() - t0, note } });
@@ -98,7 +159,7 @@ async function tickHandler(req: Request) {
   for (const uid of users) {
     try { out[uid] = await processUser(uid); } catch (e) { out[uid] = { error: String(e && (e as Error).message || e) }; }
   }
-  return json({ ok: true, users: users.length, out, region: Deno.env.get('SB_REGION') || null });
+  return json({ ok: true, users: users.length, out, region: Deno.env.get('SB_REGION') || null, commit: (await mods()).commit });
 }
 
 // 앱이 서버에 보내는 명령: 모의 주문·익절손절·초기화, 오토 켜기/끄기, 설정 저장, 회의·기록 합치기, 처음 올리기
@@ -118,6 +179,40 @@ async function actHandler(req: Request) {
   const uid = user.id;
   const ops: any[] = Array.isArray(body.ops) ? body.ops : [];
   try {
+    // 텔레그램 · 실전 거래 기록(앱이 바이비트에서 받아 올림)
+    const tgOut: Record<string, unknown> = {};
+    for (const o of ops) {
+      if (o.op === 'tgSetup') {
+        const token = String(o.token || '').trim();
+        if (!/^\d+:[\w-]{20,}$/.test(token)) throw new Error('봇 토큰 모양이 아니에요(숫자:영문 섞인 긴 값)');
+        const me = await tgCall(token, 'getMe');
+        const ups = await tgCall(token, 'getUpdates', { limit: 50 });
+        const msg = [...ups].reverse().find((u: any) => u.message && u.message.chat && u.message.chat.type === 'private');
+        if (!msg) throw new Error(`텔레그램에서 @${me.username} 봇에게 아무 말이나 먼저 보내고 다시 눌러주세요`);
+        await putNotify(uid, { tg_token: token, tg_chat: String(msg.message.chat.id), bot: me.username, down_alert_at: null });
+        await tgSend({ tg_token: token, tg_chat: String(msg.message.chat.id) }, '✅ 바이트데스크 알림이 연결됐어요. 진입·익절·손절·청산, 매일 아침 9시 어제 성적, 서버 이상을 여기로 보내드려요.');
+        tgOut.tg = { on: true, bot: me.username };
+      } else if (o.op === 'tgOff') {
+        await putNotify(uid, { tg_token: null, tg_chat: null, bot: null });
+        tgOut.tg = { on: false };
+      } else if (o.op === 'tgOpts') {
+        const n = await getNotify(uid);
+        await putNotify(uid, { opts: { ...((n && n.opts) || {}), ...(o.opts || {}) } });
+      } else if (o.op === 'tgTest') {
+        const n = await getNotify(uid);
+        if (!n || !n.tg_chat) throw new Error('텔레그램이 연결돼 있지 않아요');
+        await tgSend(n, '🔔 바이트데스크 알림 시험이에요');
+      } else if (o.op === 'tgStatus') {
+        const n = await getNotify(uid);
+        tgOut.tg = n && n.tg_chat ? { on: true, bot: n.bot, opts: n.opts } : { on: false };
+      } else if (o.op === 'trades' && o.mode === 'live' && Array.isArray(o.items)) {
+        await putTrades(o.items.filter((x: any) => x && x.symbol && x.at).slice(0, 1000).map((x: any) => ({
+          user_id: uid, mode: 'live', sym: x.symbol, at: Math.round(x.at), side: x.side, pnl: Number(x.pnl) || 0, roe: Number.isFinite(x.roe) ? x.roe : null,
+          reason: x.reason || null, src: x.src || null, lev: x.lev || null, entry: x.entry || null, exit: x.exit || null, qty: x.qty || null, opened_at: null,
+        })));
+      }
+    }
+    if (ops.length && ops.every((o) => /^tg|^trades$/.test(o.op))) return json({ ok: true, results: [], ...tgOut });
     // 처음 올리기: 이 기기 데이터로 서버를 채움(덮어씀)
     const imp = ops.find((o) => o.op === 'import');
     if (imp) {
@@ -136,7 +231,7 @@ async function actHandler(req: Request) {
         if (o.op === 'paper') {
           const fn = o.fn;
           if (!['marketOrder', 'setTpSl', 'setLeverage', 'reset'].includes(fn)) throw new Error('알 수 없는 주문');
-          if (fn === 'reset') { const { paper } = await mods(); await paper.reset(o.args.start || 10000); results.push({}); continue; }
+          if (fn === 'reset') { const { paper } = await mods(); await paper.reset(o.args.start || 10000); const st0 = paper.state(); if (!st0.since) st0.since = Date.now(); results.push({}); continue; }
           if (fn === 'setTpSl') results.push(await S.client.setTpSl(o.args.symbol, o.args.tpsl || {}));
           else if (fn === 'setLeverage') results.push(await S.client.setLeverage(o.args.symbol, o.args.lev));
           else results.push(await S.client.marketOrder(o.args));
@@ -160,8 +255,9 @@ async function actHandler(req: Request) {
         }
       }
     }, () => set);
+    try { const MM = await mods(); await syncPaperTrades(uid, MM.paper.state(), (x: any) => MM.state.srcOf(x)); } catch { /* 다음 처리 때 */ }
     const kv = await loadKv(uid);
-    return json({ ok: true, results, kv });
+    return json({ ok: true, results, kv, ...tgOut });
   } catch (e) {
     return json({ error: String((e as Error).message || e), code: (e as any).code }, 400);
   }

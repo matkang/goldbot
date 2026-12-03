@@ -14,7 +14,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -294,8 +294,33 @@ const lastPrice = (sym) => {
 };
 
 // 거래 내역(모의 또는 실전) — 사무실 '내 거래 결과'와 기록 화면이 같이 씀
+const roeOf = (x) => (Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0));
+let liveUpAt = 0;
+// 서버 연결 중: 끝난 거래를 서버 거래표에서(전부 · 출처별 누적). 실전은 바이비트 최근 기록을 서버로 올려 둠
+async function cloudHistory(limit) {
+  const mode = S.mode;
+  if (mode === 'live' && S.client && Date.now() - liveUpAt > 60e3) {
+    liveUpAt = Date.now();
+    try {
+      const raw = await S.client.closedPnl(100);
+      await cloud.command([{ op: 'trades', mode: 'live', items: raw.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]);
+    } catch { /* 다음에 */ }
+  }
+  const since = mode === 'paper' ? (paper.state().since || 0) : 0;
+  const [rows, agg] = await Promise.all([
+    cloud.get(`/rest/v1/trades?mode=eq.${mode}&at=gte.${since}&select=sym,side,qty,entry,exit,pnl,lev,at,roe,reason,src&order=at.desc&limit=${Math.min(300, limit)}`),
+    cloud.rpc('trade_stats', { p_mode: mode, p_since: since }),
+  ]);
+  const list = (rows || []).map((r) => ({ symbol: r.sym, side: r.side, qty: r.qty, entry: r.entry, exit: r.exit, pnl: r.pnl, lev: r.lev, at: Number(r.at), roe: r.roe ?? 0, reason: r.reason, src: r.src || 'manual' }));
+  const by = { all: { n: 0, wins: 0, pnl: 0 } };
+  for (const a of agg || []) { by[a.src] = { n: a.n, wins: a.wins, pnl: a.pnl }; by.all.n += a.n; by.all.wins += a.wins; by.all.pnl += a.pnl; }
+  const base = mode === 'paper' ? paper.state().start : Math.max(1, (S.wallet ? S.wallet.equity : 0) - by.all.pnl);
+  return { list, base, agg: by };
+}
+
 async function tradeHistory(limit = 50) {
   if (!S.client) return { list: [], base: 0 };
+  if (cloud.enabled()) { try { return await cloudHistory(limit); } catch { /* 서버가 안 되면 이 기기 기록으로 */ } }
   const raw = await S.client.closedPnl(limit);
   const list = raw.map((x) => ({ ...x, src: srcOf(x), roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
   const total = list.reduce((a, x) => a + x.pnl, 0);
@@ -304,10 +329,10 @@ async function tradeHistory(limit = 50) {
   return { list, base };
 }
 
-function tradeStats(list, base) {
-  const n = list.length;
-  const wins = list.filter((x) => x.pnl > 0).length;
-  const pnl = list.reduce((a, x) => a + x.pnl, 0);
+function tradeStats(list, base, agg = null) {
+  const n = agg ? agg.n : list.length;
+  const wins = agg ? agg.wins : list.filter((x) => x.pnl > 0).length;
+  const pnl = agg ? agg.pnl : list.reduce((a, x) => a + x.pnl, 0);
   return { n, wins, losses: n - wins, rate: n ? (wins / n) * 100 : 0, pnl, ret: base ? (pnl / base) * 100 : 0 };
 }
 
@@ -1146,15 +1171,17 @@ const RENDER = {
     const box = $('#closed');
     if (!S.client) { box.innerHTML = '<p class="dim">실전 키를 연결하면 보여요</p>'; return; }
     try {
-      const { list, base } = await tradeHistory(500);
-      const st = tradeStats(list, base);
-      const bySrc = ['rule', 'office', 'manual'].map((k) => [k, tradeStats(list.filter((x) => x.src === k), base)]).filter(([, v]) => v.n);
-      box.innerHTML = list.length ? `<p class="sum">${st.n}건 · 승 ${st.wins} 패 ${st.losses} · 승률 ${st.rate.toFixed(0)}% · 합계 <b class="${st.pnl >= 0 ? 'up' : 'down'}">${signed(st.pnl)} ${unit()}</b> (${signed(st.ret, 2)}%)</p>
+      const { list, base, agg } = await tradeHistory(500);
+      const st = tradeStats(list, base, agg ? agg.all : null);
+      const bySrc = ['rule', 'office', 'manual'].map((k) => [k, tradeStats(list.filter((x) => x.src === k), base, agg ? (agg[k] || { n: 0, wins: 0, pnl: 0 }) : null)]).filter(([, v]) => v.n);
+      const backfill = cloud.enabled() && S.mode === 'live' && S.key ? '<button type="button" class="btn" data-act="bfill">실전 기록 전부 가져오기(최대 2년)</button><p class="dim small" id="bfprog"></p>' : '';
+      box.innerHTML = (agg && list.length < st.n ? `<p class="dim small">전체 ${st.n}건 중 최근 ${list.length}건을 보여요(합계는 전체 기준 · 서버 기록)</p>` : '') + backfill + (list.length ? `<p class="sum">${st.n}건 · 승 ${st.wins} 패 ${st.losses} · 승률 ${st.rate.toFixed(0)}% · 합계 <b class="${st.pnl >= 0 ? 'up' : 'down'}">${signed(st.pnl)} ${unit()}</b> (${signed(st.ret, 2)}%)</p>
         ${bySrc.length > 1 ? bySrc.map(([k, v]) => `<p class="sum small"><span class="srcb s-${k}">${SRC_LABEL[k]}</span> ${v.n}건 · 승률 ${v.rate.toFixed(0)}% · <b class="${v.pnl >= 0 ? 'up' : 'down'}">${signed(v.pnl)} ${unit()}</b> (${signed(v.ret, 2)}%)</p>`).join('') : ''}
-        ${list.map((x, i) => `<div class="hrow"><span><b>#${list.length - i}</b> <span class="srcb s-${x.src}">${SRC_LABEL[x.src]}</span> ${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
+        ${list.map((x, i) => `<div class="hrow"><span><b>#${st.n - i}</b> <span class="srcb s-${x.src}">${SRC_LABEL[x.src]}</span> ${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
           <span class="dim">${fmtPrice(x.entry)} → ${fmtPrice(x.exit)}</span>
           <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)} ${unit()}</b>
-          <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>';
+          <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>');
+      box.onclick = async (e) => { if (e.target.closest('[data-act="bfill"]')) { e.target.disabled = true; await backfillLive(); RENDER.history(); } };
     } catch (e) { box.textContent = bybit.explain(e); }
   },
 
@@ -1239,9 +1266,11 @@ const RENDER = {
         <li>이 기기는 4초마다 서버 결과를 받아 보여줘요. 주문·설정·오토 켜기/끄기는 서버로 보내요.</li>
         <li>실전: 바이비트 키가 이 기기에만 있어서 실전 오토는 지금처럼 이 기기에서 돌아요.</li>
         <li>깃허브 기기 연동은 서버 연결 중엔 쉬어요(서버가 대신 맞춰줘요).</li></ul>
-        <button type="button" class="btn danger" data-act="cllogout">로그아웃</button></section>`;
+        <button type="button" class="btn danger" data-act="cllogout">로그아웃</button></section>${tgCard()}`;
+      if (!tgState) tgLoad();
     }
     el.onclick = async (e) => {
+      if (await tgClick(e)) return;
       const b = e.target.closest('[data-act]');
       if (!b) return;
       const act2 = b.dataset.act;
@@ -1647,6 +1676,71 @@ async function applyVariant(i) {
   await saveSettings();
   toast('오토 설정을 바꿨어요');
   RENDER.backtest();
+}
+
+// 실전 기록 전부(바이비트는 7일씩만 줌) → 서버 거래표로
+async function backfillLive() {
+  const prog = (t) => { const p = document.getElementById('bfprog'); if (p) p.textContent = t; };
+  const WEEK = 7 * 86400e3;
+  let end = Date.now(); let total = 0; let empty = 0;
+  for (let w = 0; w < 104 && empty < 26; w += 1) {
+    const start = end - WEEK + 1;
+    let cursor = ''; let got = 0;
+    for (let page = 0; page < 20; page += 1) {
+      const r = await S.client.closedPnlRange(start, end, cursor);
+      if (r.list.length) await cloud.command([{ op: 'trades', mode: 'live', items: r.list.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]);
+      got += r.list.length;
+      if (!r.cursor || !r.list.length) break;
+      cursor = r.cursor;
+    }
+    total += got; empty = got ? 0 : empty + 1;
+    prog(`${new Date(start).toLocaleDateString('ko-KR')}까지 확인 · ${total}건 올림`);
+    end = start - 1;
+  }
+  toast(`실전 기록 ${total}건을 서버에 모았어요`);
+}
+
+// 텔레그램 알림 설정(서버가 보냄 — 앱이 꺼져 있어도 옴)
+let tgState = null;
+function tgCard() {
+  if (!tgState) return '<section class="card" id="tgcard"><div class="card-h"><b>📨 텔레그램 알림</b></div><p class="dim">불러오는 중…</p></section>';
+  const o = tgState.opts || {};
+  const sw = (k, label) => `<label class="field sw"><span>${label}</span><input type="checkbox" data-tgopt="${k}" ${o[k] !== false ? 'checked' : ''}></label>`;
+  if (tgState.on) {
+    return `<section class="card" id="tgcard"><div class="card-h"><b>📨 텔레그램 알림</b><span class="tag">연결됨 · @${esc(tgState.bot || '')}</span></div>
+      <p class="dim small">앱을 꺼 둬도 서버가 텔레그램으로 바로 보내요(모의 · 서버가 처리한 것).</p>
+      ${sw('open', '진입 · 추가 진입')}${sw('close', '익절 · 손절 · 청산 · 오토 멈춤')}${sw('daily', '매일 아침 9시 어제 성적')}${sw('down', '서버가 5분 넘게 멈추면')}
+      <div class="row2"><button type="button" class="btn ghost" data-act="tgtest">시험 보내기</button><button type="button" class="btn danger" data-act="tgoff">알림 끊기</button></div></section>`;
+  }
+  return `<section class="card guide" id="tgcard"><div class="card-h"><b>📨 텔레그램 알림</b><span class="tag">꺼짐</span></div>
+    <p class="dim small">앱을 꺼 둬도 진입·익절·손절·청산을 휴대폰 알림으로 받아요.</p>
+    <ol><li>텔레그램에서 <a href="https://t.me/BotFather" target="_blank" rel="noopener"><b>@BotFather</b></a>를 열고 <b>/newbot</b> → 봇 이름 → 아이디(끝이 bot)를 보내요.</li>
+    <li>받은 <b>토큰</b>(숫자:긴 영문)을 복사해요.</li>
+    <li>BotFather가 준 <b>내 봇 링크</b>를 열고 <b>시작(Start)</b>을 누르거나 아무 말이나 보내요.</li>
+    <li>아래에 토큰을 붙여넣고 연결 — 텔레그램으로 확인 메시지가 와요.</li></ol>
+    <label class="field col"><span>봇 토큰</span><input id="tg-token" class="sy-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="123456789:AA…"></label>
+    <button type="button" class="btn primary" data-act="tgon">연결하기</button></section>`;
+}
+async function tgLoad() {
+  try { const j = await cloud.command([{ op: 'tgStatus' }]); tgState = j.tg || { on: false }; } catch (e) { tgState = { on: false, err: e.message }; }
+  const c = document.getElementById('tgcard');
+  if (c) c.outerHTML = tgCard();
+}
+async function tgClick(e) {
+  const b = e.target.closest('[data-act^="tg"]');
+  const opt = e.target.closest('[data-tgopt]');
+  if (opt) { tgState.opts = { ...(tgState.opts || {}), [opt.dataset.tgopt]: opt.checked }; try { await cloud.command([{ op: 'tgOpts', opts: { [opt.dataset.tgopt]: opt.checked } }]); toast('알림 설정을 저장했어요'); } catch (err) { toast(err.message, true); } return true; }
+  if (!b) return false;
+  try {
+    if (b.dataset.act === 'tgon') {
+      b.disabled = true; b.textContent = '연결하는 중…';
+      const j = await cloud.command([{ op: 'tgSetup', token: $('#tg-token').value }]);
+      tgState = j.tg; toast('텔레그램 알림을 연결했어요 — 텔레그램을 확인해 보세요');
+    } else if (b.dataset.act === 'tgtest') { await cloud.command([{ op: 'tgTest' }]); toast('시험 메시지를 보냈어요'); return true; } else if (b.dataset.act === 'tgoff') { await cloud.command([{ op: 'tgOff' }]); tgState = { on: false }; toast('텔레그램 알림을 끊었어요'); }
+  } catch (err) { toast(err.message, true); }
+  const c = document.getElementById('tgcard');
+  if (c) c.outerHTML = tgCard();
+  return true;
 }
 
 // ── 24시간 서버 ───────────────────────────────────────────────

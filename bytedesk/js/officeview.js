@@ -185,7 +185,8 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     tabs.hidden = srcs.size < 2 && (S.settings.auto.source || 'rule') !== 'both';
     if (tabs.hidden) resSrc = 'all';
     const list = resSrc === 'all' ? all : all.filter((x) => x.src === resSrc);
-    const st = stats(list, base);
+    const agg = data.agg ? (data.agg[resSrc] || { n: 0, wins: 0, pnl: 0 }) : null;
+    const st = stats(list, base, agg);
     const u = unit();
     const money2 = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
     statsEl.innerHTML = `<div><small>거래 횟수</small><b>${st.n}회</b></div>
@@ -202,10 +203,10 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       const d = new Date(r.at);
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       const cls = r.pnl >= 0 ? 'up' : 'down';
-      return `<div class="res-row4"><b class="rn">${list.length - i}</b>
+      return `<div class="res-row4"><b class="rn">${(agg ? st.n : list.length) - i}</b>
         <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${tabs.hidden ? '' : `<i class="srcb s-${r.src}">${SRC_LABEL[r.src] || ''}</i>`}${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
         <b class="${cls}">${money2(r.pnl)}</b><b class="${cls}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}%</b></div>`;
-    }).join('') + `</div><p class="dim small">${list.length > SHOW ? `최근 ${SHOW}건만 보여요(전체 ${list.length}건은 설정 → 매매 기록) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
+    }).join('') + `</div><p class="dim small">${st.n > Math.min(list.length, SHOW) ? `최근 ${Math.min(list.length, SHOW)}건만 보여요(합계는 전체 ${st.n}건 기준) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
   }
 
   function renderTape() {

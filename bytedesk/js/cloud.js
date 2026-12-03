@@ -104,6 +104,10 @@ export async function pull() {
   } catch (e) { info.err = e.message; hooks.status(); return null; } finally { busy = false; }
 }
 
+export async function get(path) { return http(path, { auth: true }); }
+export async function rpc(name, body) { return http(`/rest/v1/rpc/${name}`, { method: 'POST', body, auth: true }); }
+export async function command(ops) { return http('/functions/v1/bd/act', { method: 'POST', body: { ops }, auth: true }); }
+
 // 서버에 명령(여러 개 한 번에). 결과로 온 최신 값을 바로 반영
 export async function act(ops) {
   const j = await http('/functions/v1/bd/act', { method: 'POST', body: { ops }, auth: true });
