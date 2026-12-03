@@ -14,7 +14,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.4.1';
+const VERSION = '2.4.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1865,5 +1865,44 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(autoUpdate, 1500); });
   route();
 }
+
+// 칸에 숫자가 다 안 들어가면 '…'로 자르지 않고 글자를 조금씩 줄여서 다 보이게(줄 높이는 그대로 → 화면 안 흔들림)
+const FIT_SEL = '.vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
+function fitOne(el) {
+  const w = el.clientWidth;
+  if (!w || !el.isConnected) return;
+  const key = `${el.textContent}|${w}`;
+  if (el.dataset.fitK === key) return;
+  el.dataset.fitK = key;
+  if (!el.dataset.fitB) {
+    const cs = getComputedStyle(el);
+    const fs = parseFloat(cs.fontSize);
+    const lh = parseFloat(cs.lineHeight);
+    el.dataset.fitB = String(fs);
+    el.dataset.fitL = String(Number.isFinite(lh) ? lh : Math.round(fs * 1.25));
+  }
+  // 글자 실제 폭(소수점까지) — scrollWidth는 반올림돼서 0.4px 넘쳐도 '…'가 남음
+  const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight);
+  const room = w - pad - 0.5;
+  const rg = document.createRange();
+  const textW = () => { rg.selectNodeContents(el); return rg.getBoundingClientRect().width; };
+  const base = +el.dataset.fitB;
+  el.style.fontSize = '';
+  el.style.lineHeight = '';
+  let tw = textW();
+  if (tw <= room) return;
+  let size = Math.max(7, Math.floor(base * (room / tw) * 10) / 10);
+  el.style.lineHeight = `${el.dataset.fitL}px`;
+  el.style.fontSize = `${size}px`;
+  for (let i = 0; i < 14 && (tw = textW()) > room && size > 7; i += 1) { size -= 0.5; el.style.fontSize = `${size}px`; }
+}
+let fitQ = 0;
+function fitSoon() { if (!fitQ) fitQ = requestAnimationFrame(() => { fitQ = 0; document.querySelectorAll(FIT_SEL).forEach(fitOne); }); }
+try {
+  new MutationObserver(fitSoon).observe(document.body, { subtree: true, childList: true, characterData: true });
+  addEventListener('resize', () => { document.querySelectorAll(FIT_SEL).forEach((e) => { delete e.dataset.fitK; }); fitSoon(); });
+  fitSoon();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { document.querySelectorAll(FIT_SEL).forEach((e) => { delete e.dataset.fitK; delete e.dataset.fitB; }); fitSoon(); });
+} catch { /* 아주 옛 브라우저면 그냥 '…' */ }
 
 boot();
