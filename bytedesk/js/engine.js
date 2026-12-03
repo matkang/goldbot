@@ -28,12 +28,21 @@ export function setActive(on) {
 }
 export const isActive = () => active;
 
-export function init({ refresh, meetingFor, barsFor, officePlan }) {
+export function init({ refresh, meetingFor, barsFor, officePlan }, autoResume = true) {
   refreshFn = refresh;
   planFn = officePlan || null;
   barsFn = barsFor || null;
   meetingFn = meetingFor || null;
-  if (S.run && S.run.on && active) resume();
+  if (autoResume && S.run && S.run.on && active) resume();
+}
+
+// 서버(Supabase)용: 1분마다 한 번 — 끝난 매매 정리·시간/횟수 끝 확인 → 판단 따라잡기 → 다 끝날 때까지 기다림
+export async function serverTick() {
+  active = true;
+  if (!S.run || !S.run.on) return;
+  await watchdog();
+  catchUp();
+  for (let i = 0; i < 3; i += 1) await Promise.all(Object.values(chains)); // 처리 중 새로 걸린 일까지
 }
 
 function serial(sym, fn) {
@@ -42,7 +51,7 @@ function serial(sym, fn) {
 }
 
 async function grabLock() {
-  if (!navigator.locks) return true;
+  if (typeof navigator === 'undefined' || !navigator.locks) return true;
   return new Promise((resolve) => {
     navigator.locks.request('bytedesk-engine', { ifAvailable: true }, (lock) => {
       if (!lock) { resolve(false); return undefined; }
@@ -54,13 +63,13 @@ async function grabLock() {
 
 async function keepAwake() {
   try {
-    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+    if (typeof document !== 'undefined' && 'wakeLock' in navigator && document.visibilityState === 'visible') {
       wake = await navigator.wakeLock.request('screen');
       wake.addEventListener('release', () => { wake = null; });
     }
   } catch { /* 지원 안 함 */ }
 }
-document.addEventListener('visibilitychange', () => {
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.run && S.run.on && !wake) keepAwake();
 });
 
