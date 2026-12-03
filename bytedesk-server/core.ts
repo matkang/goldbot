@@ -62,30 +62,61 @@ export async function saveKv(uid: string, before: Record<string, Row>, after: Re
   return true;
 }
 
-// ── 앱 모듈: 앱 코드(GitHub)를 그대로 씀. 어느 커밋을 쓸지는 앱과 같이 올라가는 server.json이 정함
-//    → 앱을 고쳐 올리면 서버도 5분 안에 같은 코드로 바뀜(다시 배포 안 해도 됨)
+// ── 앱 모듈: 앱 코드(GitHub)를 그대로 씀
+//    · 배포할 때 넣어 둔 커밋(아래 import)이 기본
+//    · 앱을 올릴 때 같이 올라가는 server.json의 커밋이 다르면, 그 커밋의 앱 코드를 받아 바꿔 씀(5분마다 확인)
+//      → 앱 엔진을 고치면 서버도 다시 배포 없이 같은 코드로. 받기·실행에 실패하면 기본 코드 그대로
+const BUNDLED = 'ade5344ebb8b5c19615cdd11d20d4926eae8324b';
+import * as store0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/store.js';
+import * as state0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/state.js';
+import * as strategy0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/strategy.js';
+import * as bybit0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/bybit.js';
+import * as paper0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/paper.js';
+import * as engine0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/engine.js';
+import * as analysis0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/analysis.js';
+const M0 = { commit: BUNDLED, how: 'bundled', store: store0, state: state0, strategy: strategy0, bybit: bybit0, paper: paper0, engine: engine0, analysis: analysis0, market: bybit0.createMarket('live') };
 const PIN_URL = 'https://matkang.github.io/goldbot/bytedesk/server.json';
-const DEFAULT_COMMIT = 'ade5344ebb8b5c19615cdd11d20d4926eae8324b';
-let M: any = null;
+const ORDER = ['ind', 'store', 'strategy', 'bybit', 'state', 'paper', 'analysis', 'engine'];
+
+// ES 모듈 글(import/export)을 함수로 바꿔 실행 — 앱 모듈은 단순한 꼴만 씀
+export function toFactory(src: string) {
+  const names: string[] = [];
+  let body = src.replace(/^import \* as (\w+) from '\.\/(\w+)\.js';?/gm, (_m, v, f) => `const ${v} = __req('${f}');`)
+    .replace(/^import \{([^}]+)\} from '\.\/(\w+)\.js';?/gm, (_m, v, f) => `const {${v.replace(/\s+as\s+/g, ': ')}} = __req('${f}');`)
+    .replace(/^export (async function\*?|function\*?|const|class) (\w+)/gm, (_m, k, n) => { names.push(n); return `${k} ${n}`; });
+  if (/^\s*(import|export)\b/m.test(body)) throw new Error('모르는 import/export 꼴');
+  body = `"use strict";\n${body}\nreturn { ${names.join(', ')} };`;
+  return new Function('__req', body);
+}
+export async function loadCommit(commit: string) {
+  const base = `https://cdn.jsdelivr.net/gh/matkang/goldbot@${commit}/bytedesk/js/`;
+  const srcs = await Promise.all(ORDER.map(async (n) => {
+    const r = await fetch(`${base}${n}.js`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`${n}.js ${r.status}`);
+    return r.text();
+  }));
+  const reg: Record<string, any> = {};
+  const req = (f: string) => { if (!reg[f]) throw new Error(`${f}.js 순서 문제`); return reg[f]; };
+  ORDER.forEach((n, i) => { reg[n] = Object.freeze(toFactory(srcs[i])(req)); });
+  for (const k of ['serverTick', 'init']) if (typeof reg.engine[k] !== 'function') throw new Error(`engine.${k} 없음`);
+  return { commit, how: 'remote', store: reg.store, state: reg.state, strategy: reg.strategy, bybit: reg.bybit, paper: reg.paper, engine: reg.engine, analysis: reg.analysis, market: reg.bybit.createMarket('live') };
+}
+let M: any = M0;
 let pinAt = 0;
+let failed: Record<string, number> = {};
+export let modsErr = '';
 export async function mods() {
-  if (M && Date.now() - pinAt < 5 * 60e3) return M;
+  if (Date.now() - pinAt < 5 * 60e3) return M;
   pinAt = Date.now();
-  let commit = M ? M.commit : DEFAULT_COMMIT;
+  let want = M.commit;
   try {
     const r = await fetch(`${PIN_URL}?t=${Date.now()}`, { signal: AbortSignal.timeout(5000) });
-    if (r.ok) { const j = await r.json(); if (j && /^[0-9a-f]{7,40}$/.test(j.commit)) commit = j.commit; }
+    if (r.ok) { const j = await r.json(); if (j && /^[0-9a-f]{40}$/.test(j.commit)) want = j.commit; }
   } catch { /* 못 받으면 쓰던 것 그대로 */ }
-  if (M && M.commit === commit) return M;
-  const base = `https://cdn.jsdelivr.net/gh/matkang/goldbot@${commit}/bytedesk/js/`;
-  try {
-    const [store, state, strategy, bybit, paper, engine, analysis] = await Promise.all(
-      ['store', 'state', 'strategy', 'bybit', 'paper', 'engine', 'analysis'].map((n) => import(`${base}${n}.js`)),
-    );
-    M = { commit, store, state, strategy, bybit, paper, engine, analysis, market: bybit.createMarket('live') };
-  } catch (e) {
-    if (!M) throw e; // 새 커밋을 못 불러오면 쓰던 것 유지
-  }
+  if (want === M.commit) return M;
+  if (want === BUNDLED) { M = M0; return M; }
+  if (failed[want] && Date.now() - failed[want] < 30 * 60e3) return M;
+  try { M = await loadCommit(want); modsErr = ''; } catch (e) { failed[want] = Date.now(); modsErr = String((e as Error).message || e); }
   return M;
 }
 

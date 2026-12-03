@@ -1,6 +1,6 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
 // 바이트데스크 서버 — /bd/tick(1분마다, 크론) · /bd/act(앱 명령, 로그인 필요) · /bd/signup(계정 만들기) · /bd/health
-import { rest, secret, mods, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades } from './core.ts';
+import { rest, secret, mods, modsErr, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades } from './core.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
@@ -283,6 +283,9 @@ Deno.serve(async (req) => {
   if (path.endsWith('/tick')) return tickHandler(req);
   if (path.endsWith('/act')) return actHandler(req);
   if (path.endsWith('/signup')) return signupHandler(req);
-  if (path.endsWith('/health')) { const { engine, commit } = await mods(); return json({ ok: true, commit, region: Deno.env.get('SB_REGION') || null, serverTick: typeof engine.serverTick === 'function' }); }
+  if (path.endsWith('/health')) {
+    const tryC = new URL(req.url).searchParams.get('try'); // 진단: 다른 커밋 앱 코드를 받아 실행만 해 봄(상태는 안 바꿈)
+    if (tryC && /^[0-9a-f]{40}$/.test(tryC)) { try { const R = await loadCommit(tryC); return json({ ok: true, tried: tryC, engineFns: Object.keys(R.engine).length }); } catch (e) { return json({ ok: false, tried: tryC, error: String((e as Error).message || e) }); } }
+    const { engine, commit, how } = await mods(); return json({ ok: true, commit, how, modsErr, region: Deno.env.get('SB_REGION') || null, serverTick: typeof engine.serverTick === 'function' }); }
   return json({ error: 'not found' }, 404);
 });
