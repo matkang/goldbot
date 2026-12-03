@@ -248,7 +248,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       weatherTier: a ? a.weather.tier : 'cloudy',
       board: { text: `${short(sym)} ${t.last ? fmtPrice(t.last) : '…'} ${t.pct !== undefined ? `${t.pct >= 0 ? '▲' : '▼'}${Math.abs(t.pct).toFixed(2)}%` : ''}`, up: (t.pct || 0) >= 0 },
       running: S.run && S.run.on,
-      live: { text: running ? '회의 진행 중' : S.run && S.run.on ? `오토 ${S.run.count}/${S.run.maxTrades}회` : '분석 대기', on: running || (S.run && S.run.on) },
+      live: { text: running ? '회의 진행 중' : S.run && S.run.on ? (() => { const o = Object.keys(S.run.trades || {}).length; return `오토 ${S.run.count + o}/${S.run.maxTrades}회${o ? ` · 진행 ${o}` : ''}`; })() : '분석 대기', on: running || (S.run && S.run.on) },
       mood: a ? { tech: a.rsi < 35 ? 1 : a.rsi > 65 ? -1 : 0, bull: 1, bear: -1, scalp: a.trend === 'up' ? 1 : -1, aggr: 1, safe: a.weather.tier === 'storm' ? -1 : 0, chief: p ? (p.upl >= 0 ? 1 : -1) : 0 } : null,
     });
     renderTape();
