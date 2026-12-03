@@ -2,8 +2,8 @@
 // 오토 모드와 같은 규칙: 봉이 닫힐 때 신호 판단 → 종가로 진입, 익절·손절·청산은 봉 안 고가·저가로 확인,
 // 물타기는 봉 종가의 손실률로 판단. 보수적으로 계산: 한 봉 안에서 익절과 손절(청산)이 둘 다 닿으면 손절이 먼저라고 봄,
 // 갭으로 손절가를 뛰어넘으면 그 봉 시가로 체결. 수수료 0.055%(시장가) 양쪽, 실제 펀딩비 기록 반영, 격리 마진·청산 = 증거금 전부 잃음.
-import { rsi, bb, ema, atr } from './ind.js';
-import { tpPrice, fixedSlPrice, autoSlPrice } from './strategy.js';
+import { atr } from './ind.js';
+import { tpPrice, fixedSlPrice, autoSlPrice, indicators, ruleSignal, atrExits } from './strategy.js';
 
 export const FEE = 0.00055;
 const MMR = 0.005;
@@ -53,9 +53,9 @@ export async function downloadMinutes(market, sym, t, tf) {
 
 // ── 지표 미리 계산(한 번만) ─────────────────────────────────
 // 오토 모드 analyze()와 같은 식. 날씨는 최근 400봉 안에서의 변동성 순위.
-export function prepare(bars) {
-  const c = bars.map((b) => b.c);
-  const a = atr(bars, 14);
+export function prepare(bars, tf = '15') {
+  const I = indicators(bars);
+  const a = I.atr;
   const vol = a.map((x, i) => x / bars[i].c);
   const tier = new Array(bars.length).fill('cloudy');
   for (let i = 59; i < bars.length; i += 1) {
@@ -71,18 +71,29 @@ export function prepare(bars) {
     const p = lo / n;
     tier[i] = p < 0.5 ? 'clear' : p < 0.8 ? 'cloudy' : 'storm';
   }
-  return { c, r: rsi(c, 14), band: bb(c, 20, 2), band25: bb(c, 20, 2.5), e200: ema(c, 200), tier };
+  // 큰 흐름: 1시간봉(1시간봉 백테스트면 4시간봉) 종가 EMA200 — 그 시점에 이미 닫힌 큰 봉만 씀(미래 안 봄)
+  const ms = TF_MS[tf];
+  const hms = tf === '60' ? 4 * 3600e3 : 3600e3;
+  const htf = new Array(bars.length).fill(null);
+  const k = 2 / 201;
+  let n = 0; let sum = 0; let e = NaN; let cur = null;
+  for (let i = 0; i < bars.length; i += 1) {
+    if ((bars[i].t + ms) % hms === 0) {
+      const cl = bars[i].c;
+      n += 1;
+      if (n < 200) sum += cl;
+      else if (n === 200) { sum += cl; e = sum / 200; }
+      else e = cl * k + e * (1 - k);
+      if (n >= 200) cur = cl > e ? 'up' : 'down';
+    }
+    htf[i] = cur;
+  }
+  return { ...I, tier, htf };
 }
 
 export function signalAt(bars, P, i, cfg) {
   if (i < 200) return null;
-  const { r, band, e200 } = P;
-  const trendUp = P.c[i] > e200[i];
-  const touchedLo = [0, 1, 2].some((k) => bars[i - k].l <= band.lo[i - k]);
-  const touchedUp = [0, 1, 2].some((k) => bars[i - k].h >= band.up[i - k]);
-  if (r[i - 1] < cfg.rsiLow && r[i] >= cfg.rsiLow && touchedLo) return { side: 'long', strength: trendUp ? 'strong' : 'weak' };
-  if (r[i - 1] > cfg.rsiHigh && r[i] <= cfg.rsiHigh && touchedUp) return { side: 'short', strength: trendUp ? 'weak' : 'strong' };
-  return null;
+  return ruleSignal(bars, P, i, cfg, P.htf ? P.htf[i] : null);
 }
 
 const liqOf = (p) => p.avg * (1 - (p.side === 'long' ? 1 : -1) * (1 / p.lev - MMR));
@@ -206,7 +217,7 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
 
       // 봉 종가: 물타기 판단
       if (p) {
-        const next = cfg.dca.find((d) => d.stage === p.stage + 1);
+        const next = cfg.exit === 'atr' ? null : cfg.dca.find((d) => d.stage === p.stage + 1);
         if (next) {
           const dir = p.side === 'long' ? 1 : -1;
           const im = (p.size * p.avg) / p.lev;
@@ -239,15 +250,24 @@ export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = 
           const lev = Math.min(pro.on ? (pro.levByWeather[tier] || cfg.lev) : cfg.lev, D.inst.maxLev);
           let pct = cfg.firstPct;
           if (pro.on && tier === 'storm') pct *= 1 - pro.stormFirstCut / 100;
-          const margin = avail() * pct / 100;
-          const qty = Math.min(floorStep((margin * lev) / b.c, D.inst.step), D.inst.maxQty);
+          let qty;
+          let ex = null;
+          if (cfg.exit === 'atr') {
+            // 손절 나면 잔고의 riskPct%만 잃도록 수량을 정함(증거금은 사용 가능 잔고의 50%까지)
+            const A = D.P.atr[i];
+            ex = atrExits(b.c, sig.side, A, cfg);
+            const want = (avail() * cfg.riskPct / 100) / Math.max(1e-12, cfg.slAtr * A);
+            qty = Math.min(floorStep(Math.min(want, (avail() * 0.5 * lev) / b.c), D.inst.step), D.inst.maxQty);
+          } else {
+            const margin = avail() * pct / 100;
+            qty = Math.min(floorStep((margin * lev) / b.c, D.inst.step), D.inst.maxQty);
+          }
           if (qty < Math.max(D.inst.minQty, D.inst.minNotional / b.c)) skipped += 1;
           else {
             const fee = qty * b.c * FEE;
             fees += fee; balance -= fee;
             const np = { side: sig.side, size: qty, avg: b.c, first: b.c, lev, stage: 1, openT: b.t + ms, realized: -fee, fee, fund: 0, maxMargin: (qty * b.c) / lev };
-            np.tp = tpPrice(b.c, sig.side, lev, cfg.tpPct);
-            np.sl = slFor(np);
+            if (ex) { np.tp = ex.tp; np.sl = ex.sl; } else { np.tp = tpPrice(b.c, sig.side, lev, cfg.tpPct); np.sl = slFor(np); }
             pos[sym] = np;
           }
         }
@@ -315,6 +335,21 @@ export function summarize(r) {
     halves: [half(r.from - 1, mid), half(mid, r.to)],
     worstTrade: trades.reduce((w, x) => (!w || x.pnl < w.pnl ? x : w), null),
   };
+}
+
+// 진입 규칙 비교 — 같은 조건(10배 · 물타기 없음 · ATR 손절/익절 · 1회 위험 1%)에서 규칙만 바꿈
+export function ruleVariants(base) {
+  const common = { lev: 10, exit: 'atr', riskPct: 1, skipWeak: false };
+  const v = (name, desc, cfg) => ({ name, desc, noPro: true, cfg: { ...base, ...common, ...cfg } });
+  return [
+    { name: '지금 설정', cfg: base },
+    v('RSI+밴드 (ATR 청산)', '지금 신호 그대로 · 손절 1.5 ATR · 익절 2 ATR', { rule: 'rsibb', slAtr: 1.5, tpAtr: 2 }),
+    v('RSI+밴드 + 1시간 추세', '1시간봉 큰 흐름 방향 신호만 · 손절 1.5 ATR · 익절 2 ATR', { rule: 'rsibb_htf', slAtr: 1.5, tpAtr: 2 }),
+    v('돌파 20봉', '20봉 최고/최저 돌파 · 1시간 추세 방향 · 손절 1.5 ATR · 익절 3 ATR', { rule: 'breakout', brkN: 20, slAtr: 1.5, tpAtr: 3 }),
+    v('돌파 55봉', '55봉 최고/최저 돌파 · 1시간 추세 방향 · 손절 2 ATR · 익절 4 ATR', { rule: 'breakout', brkN: 55, slAtr: 2, tpAtr: 4 }),
+    v('눌림목 (2배 목표)', '1시간 추세 방향 RSI 40/60 되돌림 · 손절 1.5 ATR · 익절 3 ATR', { rule: 'pullback', slAtr: 1.5, tpAtr: 3 }),
+    v('눌림목 (짧은 목표)', '같은 규칙 · 손절 2 ATR · 익절 2 ATR', { rule: 'pullback', slAtr: 2, tpAtr: 2 }),
+  ];
 }
 
 // 비교용 설정 묶음(지금 설정에서 하나씩 바꿔 봄)

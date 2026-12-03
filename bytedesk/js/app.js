@@ -6,12 +6,12 @@ import * as paper from './paper.js';
 import * as sync from './sync.js';
 import * as bt from './backtest.js';
 import * as act from './actions.js';
-import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
+import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, RULES } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.7.2';
+const VERSION = '1.8.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -659,13 +659,13 @@ function renderAuto() {
     const trades = Object.entries(S.run.trades || {});
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${a.tf === '15' ? '15분봉' : '5분봉'}</p>
       <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
-      <p class="dim">익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
+      <p class="dim">${autoSummary(a)}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
       ${!sync.isLeader() ? `<p class="warn">⇄ 지금 ${esc(sync.info.other || '다른 기기')}에서 오토 모드가 돌고 있어요. 이 기기는 보기만 해요. 여기서 주문하거나 멈추면 이 기기가 넘겨받아요.</p>` : ''}
       <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
-    body = `<p class="dim">${a.tf === '15' ? '15분봉' : '5분봉'} · ${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
+    body = `<p class="dim">${a.tf === '15' ? '15분봉' : '5분봉'} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button><button type="button" class="btn ghost" data-act="btgo">백테스트</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
@@ -878,6 +878,16 @@ const RENDER = {
       <section class="card"><div class="card-h"><b>판단하는 봉</b></div>
         <div class="seg" id="tfseg"><button type="button" data-atf="5" class="${(a.tf || '5') === '5' ? 'on' : ''}">5분봉</button><button type="button" data-atf="15" class="${a.tf === '15' ? 'on' : ''}">15분봉</button></div>
         <p class="dim">이 봉이 닫힐 때마다 신호·물타기를 판단해요. 백테스트에서 좋았던 쪽을 고르세요.</p></section>
+      <section class="card"><div class="card-h"><b>진입 규칙 (지표 신호일 때)</b></div>
+        <select id="f-rule">${Object.entries(RULES).map(([k, v]) => `<option value="${k}" ${(a.rule || 'rsibb') === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select>
+        <p class="dim small" id="f-rule-desc">${RULES[a.rule || 'rsibb'].desc}</p>
+        ${num('f-brkn', '돌파 기준 봉 수', a.brkN || 20, 5, 200, 1, '봉')}</section>
+      <section class="card"><div class="card-h"><b>청산 방식</b></div>
+        <div class="seg"><button type="button" data-exit="roe" class="${a.exit !== 'atr' ? 'on' : ''}">익절·손절 %</button><button type="button" data-exit="atr" class="${a.exit === 'atr' ? 'on' : ''}">변동성(ATR)</button></div>
+        <p class="dim small">익절·손절 % = 아래 '기본'의 익절·손절과 물타기를 써요. 변동성(ATR) = 물타기 없이 진입가 ± ATR 배수에 익절·손절을 걸고, 손절 나면 잔고의 정한 %만 잃도록 수량을 정해요.</p>
+        ${num('f-slatr', 'ATR 손절', a.slAtr, 0.3, 10, 0.1, '× ATR')}
+        ${num('f-tpatr', 'ATR 익절', a.tpAtr, 0.3, 20, 0.1, '× ATR')}
+        ${num('f-risk', '한 번 손절에 잃는 돈', a.riskPct, 0.1, 10, 0.1, '% 잔고')}</section>
       <section class="card"><div class="card-h"><b>기본</b></div>
         ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
         ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
@@ -917,7 +927,12 @@ const RENDER = {
     let src = a.source === 'office' ? 'office' : 'rule';
     let fol = a.follow || 'paper';
     let atf = a.tf || '5';
+    let aexit = a.exit === 'atr' ? 'atr' : 'roe';
+    const rsel = el.querySelector('#f-rule');
+    if (rsel) rsel.onchange = () => { $('#f-rule-desc').textContent = RULES[rsel.value].desc; };
     el.onclick = async (e) => {
+      const xb = e.target.closest('[data-exit]');
+      if (xb) { aexit = xb.dataset.exit; el.querySelectorAll('[data-exit]').forEach((x) => x.classList.toggle('on', x === xb)); return; }
       const tb = e.target.closest('[data-atf]');
       if (tb) { atf = tb.dataset.atf; el.querySelectorAll('[data-atf]').forEach((x) => x.classList.toggle('on', x === tb)); return; }
       const fb = e.target.closest('[data-fol]');
@@ -954,7 +969,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, tf: atf, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
+            ...a, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
@@ -1024,17 +1039,18 @@ const RENDER = {
     const a = S.settings.auto;
     const B = btUi;
     if (!B.syms) B.syms = [...a.symbols];
-    const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
     el.innerHTML = `<section class="card"><div class="card-h"><b>백테스트 조건</b></div>
       <span class="lbl">봉</span><div class="seg">${[['5', '5분봉'], ['15', '15분봉'], ['60', '1시간봉']].map(([v, l]) => `<button type="button" data-btf="${v}" class="${B.tf === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="lbl">기간</span><div class="seg">${(B.tf === '5' ? [[30, '1개월'], [90, '3개월'], [180, '6개월']] : [[90, '3개월'], [180, '6개월'], [365, '1년'], [730, '2년']]).map(([v, l]) => `<button type="button" data-bdays="${v}" class="${B.days === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="lbl">코인</span><div class="chips">${COINS.map((c) => `<button type="button" class="chip ${B.syms.includes(c) ? 'on' : ''}" data-bsym="${c}">${short(c)}</button>`).join('')}</div>
       <label class="field"><span>시작 금액</span><input type="number" id="bt-start" value="${B.start}" min="100" step="100" inputmode="decimal"><em>USDT</em></label>
-      <p class="dim small">지금 오토 설정: ${S.settings.pro.on ? '프로(날씨별 배율)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}</p>
+      <p class="dim small">지금 오토 설정: ${autoSummary(a)}</p>
       ${B.tf === '5' ? '<p class="dim small">5분봉은 데이터가 많아 폰 메모리를 생각해 6개월까지만 돼요.</p>' : ''}
-      <p class="dim small">지표 신호(RSI+볼린저) 규칙으로 돌려요. 회의 판정은 과거의 롱숏 비율·공포탐욕 같은 자료가 없어 백테스트할 수 없어요.</p>
+      <p class="dim small">오토 모드의 지표 신호 규칙으로 돌려요. 회의 판정은 과거의 롱숏 비율·공포탐욕 같은 자료가 없어 백테스트할 수 없어요.</p>
       <p class="dim small">계산은 보수적으로 해요: 한 봉 안에서 익절·손절이 둘 다 닿으면 1분봉으로 실제 순서 확인(같은 1분 안이면 손절로) · 수수료 0.055% 양쪽 · 실제 펀딩비 기록 · 청산 = 증거금 전부 잃음.</p>
       <div class="row2"><button type="button" class="btn primary" data-act="btrun" ${B.busy ? 'disabled' : ''}>백테스트 실행</button><button type="button" class="btn" data-act="btcmp" ${B.busy ? 'disabled' : ''}>설정 10가지 비교</button></div>
+      <button type="button" class="btn primary big" data-act="btrules" ${B.busy ? 'disabled' : ''}>진입 규칙 7가지 비교</button>
+      <p class="dim small">진입 규칙 비교: 같은 조건(10배 · 물타기 없음 · 변동성(ATR)에 맞춘 손절·익절 · 한 번 손절에 잔고 1%만 잃게)에서 진입 규칙만 바꿔 봐요 — RSI+밴드, +1시간 추세, 돌파 20봉/55봉, 눌림목.</p>
       <p class="dim" id="bt-prog">${esc(B.prog || '')}</p></section>
       <div id="bt-out"></div>`;
     if (B.view) renderBtOut();
@@ -1046,10 +1062,10 @@ const RENDER = {
       if (t.dataset.bsym) { const c = t.dataset.bsym; B.syms = B.syms.includes(c) ? B.syms.filter((x) => x !== c) : [...B.syms, c]; t.classList.toggle('on', B.syms.includes(c)); return; }
       if (t.dataset.bv !== undefined) { B.view = { ...B.view, pick: Number(t.dataset.bv) }; renderBtOut(); const d = document.getElementById('bt-detail'); if (d && d.scrollIntoView) d.scrollIntoView({ behavior: 'smooth' }); return; }
       if (t.dataset.bapply !== undefined) { await applyVariant(Number(t.dataset.bapply)); return; }
-      if (t.dataset.act === 'btrun' || t.dataset.act === 'btcmp') {
+      if (['btrun', 'btcmp', 'btrules'].includes(t.dataset.act)) {
         if (!B.syms.length) { toast('코인을 하나 이상 고르세요', true); return; }
         B.start = Math.max(100, Number($('#bt-start').value) || 10000);
-        await runBacktest(t.dataset.act === 'btcmp');
+        await runBacktest({ btrun: 'one', btcmp: 'settings', btrules: 'rules' }[t.dataset.act]);
       }
     };
   },
@@ -1181,6 +1197,14 @@ function registerSW() {
 const btUi = { tf: '15', days: 365, start: 10000, syms: null, busy: false, prog: '', view: null };
 const btMem = {};
 const TF_NAME = { 5: '5분봉', 15: '15분봉', 60: '1시간봉' };
+// 오토 설정 한 줄 요약
+function autoSummary(a, pro = S.settings.pro) {
+  const rule = RULES[a.rule || 'rsibb'].name;
+  const lev = pro.on ? '프로(날씨별 배율)' : `${a.lev}배`;
+  if (a.exit === 'atr') return `${rule} · ${lev} · 손절 ${a.slAtr} ATR · 익절 ${a.tpAtr} ATR · 1회 위험 ${a.riskPct}% · 물타기 없음`;
+  const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
+  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}`;
+}
 // 큰 수익률은 짧게(+12,345% → +12,345%, 소수점 없음)
 const pctBig = (v) => `${signed(v, Math.abs(v) >= 1000 ? 0 : 1)}%`;
 function btProg(t) { btUi.prog = t; const p = document.getElementById('bt-prog'); if (p) p.textContent = t; }
@@ -1236,7 +1260,7 @@ async function btFetchFine(keys, tf, fine, label) {
   }
 }
 
-async function runBacktest(compare) {
+async function runBacktest(mode) {
   const B = btUi;
   B.busy = true; B.view = null; RENDER.backtest();
   try {
@@ -1245,11 +1269,11 @@ async function runBacktest(compare) {
       const d = await btData(sym, B.tf, B.days, i, B.syms.length);
       if (d.bars.length < 300) { toast(`${short(sym)} 과거 차트가 너무 짧아 빼요`); continue; }
       btProg(`지표 계산 중 ${short(sym)}…`); await tick0();
-      data[sym] = { bars: d.bars, fund: d.fund, P: bt.prepare(d.bars), inst: await S.market.instrument(sym) };
+      data[sym] = { bars: d.bars, fund: d.fund, P: bt.prepare(d.bars, B.tf), inst: await S.market.instrument(sym) };
     }
     if (!Object.keys(data).length) throw new Error('돌릴 차트가 없어요');
     const base = S.settings.auto;
-    const list = compare ? bt.variants(base) : [{ name: '지금 설정', cfg: base }];
+    const list = mode === 'rules' ? bt.ruleVariants(base) : mode === 'settings' ? bt.variants(base) : [{ name: '지금 설정', cfg: base }];
     const runs = [];
     const fine = await btFine(B.syms, B.tf);
     for (const [i, v] of list.entries()) {
@@ -1299,7 +1323,7 @@ function renderBtOut() {
   const curTf = S.settings.auto.tf || '5';
   html += `<section class="card" id="bt-detail"><div class="card-h"><b>${esc(x.name)}</b><span class="tag">${TF_NAME[V.tf]} · ${V.days >= 365 ? `${V.days / 365}년` : `${V.days / 30}개월`}</span></div>
     ${x.desc ? `<p class="dim small">${esc(x.desc)}</p>` : ''}
-    ${x.name === '지금 설정' ? `<p class="dim small">${S.settings.pro.on ? '프로 모드(날씨별 배율)' : `${x.cfg.lev}배`} · 1차 ${x.cfg.firstPct}% · 익절 ${x.cfg.tpPct}% · 손절 ${x.cfg.slPct > 0 ? `${x.cfg.slPct}%` : '없음'}${x.cfg.skipWeak ? ' · 약한 신호 제외' : ''}</p>` : ''}
+    ${x.name === '지금 설정' ? `<p class="dim small">${autoSummary(x.cfg)}</p>` : ''}
     ${r.broke ? '<p class="warn">잔고가 거의 0이 돼서 중간에 멈췄어요.</p>' : ''}
     <div class="stat3 bt4"><div><small>수익률</small>${pc(r.ret)}</div><div><small>승률</small><b>${r.rate.toFixed(1)}%</b></div><div><small>최대 낙폭</small><b class="down">-${(r.mdd * 100).toFixed(1)}%</b></div><div><small>거래</small><b>${r.n}회</b></div></div>
     <canvas id="bt-curve" class="bt-curve"></canvas>
@@ -1449,7 +1473,7 @@ async function boot() {
     meetingFor,
     barsFor: async (sym, tf) => {
       const ms = bt.TF_MS[tf];
-      const bars = await S.market.klines(sym, tf, 400);
+      const bars = await S.market.klines(sym, tf, tf === '60' ? 1000 : 400); // 1시간 흐름은 EMA200이 백테스트와 맞도록 길게
       return bars.filter((b) => b.t + ms <= bybit.now()); // 닫힌 봉만
     },
   });

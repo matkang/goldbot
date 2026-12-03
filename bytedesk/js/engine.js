@@ -2,7 +2,7 @@
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
 import { S, emit, log, saveRun, posOf, unit } from './state.js';
 import { explain, roundStep } from './bybit.js';
-import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short } from './strategy.js';
+import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short, needsHtf, htfTrend, atrExits } from './strategy.js';
 
 let refreshFn = async () => {};
 let meetingFn = null;
@@ -169,7 +169,10 @@ async function step(sym) {
   if (!S.run.on) return;
   const cfg = S.settings.auto;
   const bars = (cfg.tf || '5') === '15' && barsFn ? await barsFn(sym, '15') : S.bars[sym];
-  const an = analyze(bars, cfg);
+  // 1시간봉 큰 흐름이 필요한 규칙이면 닫힌 1시간봉을 받아 판단
+  let htf = null;
+  if (needsHtf(cfg) && barsFn) { try { htf = htfTrend(await barsFn(sym, '60')); } catch { /* 없으면 이 봉의 EMA200으로 */ } }
+  const an = analyze(bars, cfg, htf);
   if (!an) return;
   await refreshFn();
   const pos = posOf(sym);
@@ -207,22 +210,35 @@ async function open(sym, side, an, px) {
   let pct = cfg.firstPct;
   if (pro.on && an.weather.tier === 'storm') pct *= (1 - pro.stormFirstCut / 100);
   const w = await S.client.wallet();
-  const plan = entryPlan({ available: w.available, price: px, lev, pct, inst });
+  const atrMode = cfg.exit === 'atr' && an.atr > 0;
+  let plan;
+  if (atrMode) {
+    // 손절 나면 잔고의 riskPct%만 잃도록 수량을 정함(증거금은 사용 가능 잔고의 50%까지) — 백테스트와 같은 식
+    const want = (w.available * cfg.riskPct / 100) / (cfg.slAtr * an.atr);
+    const pctFor = Math.min(50, ((want * px) / lev / Math.max(1e-9, w.available)) * 100);
+    plan = entryPlan({ available: w.available, price: px, lev, pct: pctFor, inst });
+  } else plan = entryPlan({ available: w.available, price: px, lev, pct, inst });
   if (plan.tooSmall) { log('err', sym, `${short(sym)} 잔고가 적어 최소 주문 수량(${plan.minQty})을 못 맞춰요`); return; }
   await S.client.setLeverage(sym, lev);
-  const tp = roundStep(tpPrice(px, side, lev, cfg.tpPct), inst.tick);
-  const sl0 = cfg.slPct > 0 ? roundStep(fixedSlPrice(px, side, lev, cfg.slPct), inst.tick) : undefined;
+  const ex = atrMode ? atrExits(px, side, an.atr, cfg) : null;
+  const tp = roundStep(ex ? ex.tp : tpPrice(px, side, lev, cfg.tpPct), inst.tick);
+  const sl0 = ex ? roundStep(ex.sl, inst.tick) : cfg.slPct > 0 ? roundStep(fixedSlPrice(px, side, lev, cfg.slPct), inst.tick) : undefined;
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl: sl0, linkId: `bd-${Date.now()}` });
-  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev };
+  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev, ...(ex ? { tp: Number(tp), sl: Number(sl0) } : {}) };
   await saveRun();
   log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
   await refreshFn();
   const p = posOf(sym);
-  if (p && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst, 1);
+  if (p && !ex && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst, 1);
 }
 
 async function manage(sym, pos, t, an, cfg) {
   const inst = await S.market.instrument(sym);
+  // ATR 방식으로 연 매매: 물타기 없음, 걸어 둔 익절·손절이 빠졌으면 다시 걸기만
+  if (t.sl) {
+    if (!pos.sl || !pos.tp) { await S.client.setTpSl(sym, { tp: t.tp, sl: t.sl }); log('sl', sym, `${short(sym)} 익절 ${t.tp} · 손절 ${t.sl} 다시 걸었어요`); }
+    return;
+  }
   const due = dcaDue(pos, t.stage, an, cfg);
   if (due && (!t.lastAddAt || Date.now() - t.lastAddAt > 4 * 60e3)) {
     const w = await S.client.wallet();

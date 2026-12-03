@@ -7,6 +7,12 @@ export const short = (s) => s.replace(/USDT$/, '');
 export const DEFAULTS = Object.freeze({
   auto: {
     tf: '5',         // 오토 모드가 판단하는 봉: '5' | '15'
+    rule: 'rsibb',   // 진입 규칙: 'rsibb' RSI+밴드 반등 | 'rsibb_htf' 같은데 1시간 추세 방향만 | 'breakout' 돌파 추세 추종 | 'pullback' 추세 눌림목
+    brkN: 20,        // 돌파: 최근 몇 봉의 최고·최저
+    exit: 'roe',     // 청산 방식: 'roe' 익절·손절 %(증거금 대비) | 'atr' 변동성(ATR) 배수 + 1회 위험 %
+    slAtr: 1.5,      // ATR 방식 손절 = 진입가 ∓ ATR × 이 값
+    tpAtr: 3,        // ATR 방식 익절 = 진입가 ± ATR × 이 값
+    riskPct: 1,      // ATR 방식: 손절 나면 잃는 돈 = 잔고의 이 %
     source: 'rule',  // 'rule' = RSI+밴드 진입 규칙, 'office' = 사무실 회의 판정
     follow: 'paper', // 회의 판정이 롱/숏이면 바로 자동 진입: 'off' | 'paper'(모의만) | 'all'(모의+실전)
     symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
@@ -46,26 +52,79 @@ export function merge(saved) {
   };
 }
 
-// bars: 닫힌 봉만(오래된 → 최신) — 5분봉 또는 15분봉
-export function analyze(bars, cfg = DEFAULTS.auto) {
-  if (!bars || bars.length < 60) return null;
+export const RULES = {
+  rsibb: { name: 'RSI+밴드 반등', desc: 'RSI가 과매도/과매수에서 돌아서고 볼린저 밴드에 닿았을 때 반대로' },
+  rsibb_htf: { name: 'RSI+밴드 + 1시간 추세', desc: '위와 같은데 1시간봉 큰 흐름(EMA200) 방향일 때만' },
+  breakout: { name: '돌파 추세 추종', desc: '최근 N봉 최고가를 넘으면 롱, 최저가를 깨면 숏 — 1시간봉 큰 흐름 방향만' },
+  pullback: { name: '추세 눌림목', desc: '1시간봉 큰 흐름이 위면 RSI가 40 밑에서 올라올 때 롱(아래면 60 위에서 내려올 때 숏)' },
+};
+export const needsHtf = (cfg) => (cfg.rule || 'rsibb') !== 'rsibb';
+
+// 지표 한 번에 계산 — 오토 모드와 백테스트가 같이 씀
+export function indicators(bars) {
   const c = bars.map((b) => b.c);
-  const r = rsi(c, 14);
-  const band = bb(c, 20, 2);
-  const band25 = bb(c, 20, 2.5);
-  const e200 = ema(c, Math.min(200, bars.length - 1));
+  return { c, r: rsi(c, 14), band: bb(c, 20, 2), band25: bb(c, 20, 2.5), e200: ema(c, Math.min(200, bars.length - 1)), atr: atr(bars, 14) };
+}
+
+// i번째 봉이 닫혔을 때 진입 신호. htf = 1시간봉 큰 흐름('up'|'down'|null)
+export function ruleSignal(bars, I, i, cfg, htf = null) {
+  const rule = cfg.rule || 'rsibb';
+  const { c, r, band, e200 } = I;
+  const trendUp = c[i] > e200[i];
+  const big = htf || (trendUp ? 'up' : 'down');
+  if (rule === 'rsibb' || rule === 'rsibb_htf') {
+    if (i < 3) return null;
+    // 롱: RSI가 과매도에서 위로 돌아섬 + 최근 3봉 안에 아래 밴드 터치
+    const touchedLo = [0, 1, 2].some((k) => bars[i - k].l <= band.lo[i - k]);
+    const touchedUp = [0, 1, 2].some((k) => bars[i - k].h >= band.up[i - k]);
+    let sig = null;
+    if (r[i - 1] < cfg.rsiLow && r[i] >= cfg.rsiLow && touchedLo) sig = { side: 'long', strength: trendUp ? 'strong' : 'weak' };
+    else if (r[i - 1] > cfg.rsiHigh && r[i] <= cfg.rsiHigh && touchedUp) sig = { side: 'short', strength: trendUp ? 'weak' : 'strong' };
+    if (sig && rule === 'rsibb_htf' && (sig.side === 'long') !== (big === 'up')) return null;
+    return sig;
+  }
+  if (rule === 'breakout') {
+    const n = cfg.brkN || 20;
+    if (i < n + 2) return null;
+    let hi = -Infinity; let lo = Infinity; let phi = -Infinity; let plo = Infinity;
+    for (let k = i - n; k < i; k += 1) { hi = Math.max(hi, bars[k].h); lo = Math.min(lo, bars[k].l); }
+    for (let k = i - n - 1; k < i - 1; k += 1) { phi = Math.max(phi, bars[k].h); plo = Math.min(plo, bars[k].l); }
+    if (big === 'up' && c[i] > hi && c[i - 1] <= phi) return { side: 'long', strength: 'strong' };
+    if (big === 'down' && c[i] < lo && c[i - 1] >= plo) return { side: 'short', strength: 'strong' };
+    return null;
+  }
+  if (rule === 'pullback') {
+    if (i < 2) return null;
+    if (big === 'up' && r[i - 1] < 40 && r[i] >= 40) return { side: 'long', strength: 'strong' };
+    if (big === 'down' && r[i - 1] > 60 && r[i] <= 60) return { side: 'short', strength: 'strong' };
+  }
+  return null;
+}
+
+// 1시간봉(닫힌 봉) → 큰 흐름
+export function htfTrend(bars1h) {
+  if (!bars1h || bars1h.length < 50) return null;
+  const c = bars1h.map((b) => b.c);
+  const e = ema(c, Math.min(200, c.length - 1));
+  const i = c.length - 1;
+  return c[i] > e[i] ? 'up' : 'down';
+}
+
+// ATR 방식 청산가
+export function atrExits(px, side, a, cfg) {
+  const d = side === 'long' ? 1 : -1;
+  return { sl: px - d * cfg.slAtr * a, tp: px + d * cfg.tpAtr * a };
+}
+
+// bars: 닫힌 봉만(오래된 → 최신) — 5분봉 또는 15분봉
+export function analyze(bars, cfg = DEFAULTS.auto, htf = null) {
+  if (!bars || bars.length < 60) return null;
+  const I = indicators(bars);
+  const { c, r, band, band25, e200 } = I;
   const i = bars.length - 1;
   const last = bars[i];
   const trendUp = c[i] > e200[i];
-  let signal = null;
-  // 롱: RSI가 과매도에서 위로 돌아섬 + 최근 3봉 안에 아래 밴드 터치
-  const touchedLo = [0, 1, 2].some((k) => bars[i - k].l <= band.lo[i - k]);
-  const touchedUp = [0, 1, 2].some((k) => bars[i - k].h >= band.up[i - k]);
-  if (r[i - 1] < cfg.rsiLow && r[i] >= cfg.rsiLow && touchedLo) {
-    signal = { side: 'long', strength: trendUp ? 'strong' : 'weak' };
-  } else if (r[i - 1] > cfg.rsiHigh && r[i] <= cfg.rsiHigh && touchedUp) {
-    signal = { side: 'short', strength: trendUp ? 'weak' : 'strong' };
-  }
+  const signal = ruleSignal(bars, I, i, cfg, htf);
   if (signal) Object.assign(signal, { price: last.c, at: last.t, rsi: r[i] });
   return {
     t: last.t,
@@ -78,6 +137,8 @@ export function analyze(bars, cfg = DEFAULTS.auto) {
     bb25Lo: band25.lo[i],
     ema200: e200[i],
     trend: trendUp ? 'up' : 'down',
+    atr: I.atr[i],
+    htf,
     signal,
     weather: weather(bars),
   };
