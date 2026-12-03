@@ -1,4 +1,4 @@
-// 포지션이 닫히면(익절·손절·청산·수동·다른 기기·앱이 꺼진 동안) 알아채서 알림.
+// 포지션이 들어가거나(진입·추가 진입) 닫히면(익절·손절·청산·수동·다른 기기·앱이 꺼진 동안) 알아채서 알림.
 // 마지막으로 본 포지션을 모드별로 이 기기에 저장해 두고, 계좌를 새로 받을 때마다 비교한다.
 import { S } from './state.js';
 import * as store from './store.js';
@@ -6,19 +6,23 @@ import * as store from './store.js';
 const key = () => `posSeen:${S.mode}`;
 const self = {};
 let first = true;
+let silent = false;
+// 기기 연동을 처음 연결할 때처럼 남의 데이터를 통째로 받을 땐 한 번 조용히(그 상태를 기준으로)
+export const silenceNext = () => { silent = true; };
 
 // 이 기기에서 직접 닫은 건 크게 알리지 않음(토스트만)
 export const markSelf = (sym) => { self[sym] = Date.now(); };
 export const isSelf = (sym) => !!self[sym] && Date.now() - self[sym] < 20000;
 
 // refresh()가 계좌를 제대로 받은 뒤에만 부름
-export function check(onClose) {
+export function check(onClose, onOpen) {
   const prev = store.lsGet(key(), null);
   const now = {};
   for (const p of S.positions) now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, lev: p.lev, openedAt: p.openedAt || 0 };
   store.lsSet(key(), now);
   const wasFirst = first;
   first = false;
+  if (silent) { silent = false; return; }
   if (!prev) return;
   const out = [];
   for (const [sym, o] of Object.entries(prev)) {
@@ -27,6 +31,14 @@ export function check(onClose) {
     else if (n.size < o.size * 0.999) out.push({ sym, o, full: false, left: n.size });
   }
   if (out.length) onClose(out, wasFirst);
+  // 새로 들어간 포지션 · 추가 진입(물타기)
+  const ins = [];
+  for (const [sym, n] of Object.entries(now)) {
+    const o = prev[sym];
+    if (!o || o.side !== n.side) ins.push({ sym, n, add: false });
+    else if (n.size > o.size * 1.001) ins.push({ sym, n, add: true });
+  }
+  if (ins.length && onOpen) onOpen(ins, wasFirst);
 }
 
 // 모드를 바꿀 때: 그 모드의 마지막 기록과 비교(그사이 닫힌 것도 알림)

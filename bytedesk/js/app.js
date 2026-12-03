@@ -12,7 +12,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.9.7';
+const VERSION = '1.10.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -60,12 +60,28 @@ async function onPosClosed(list, whileAway) {
     return `${short(x.sym)} ${side} ${x.full ? '포지션이 닫혔어요' : '일부가 닫혔어요'}${reason ? ` · ${reason}` : ''}${pnl}`;
   });
   lines.forEach((l) => log('close', null, `[알림] ${l}`));
-  if (list.every((x) => cw.isSelf(x.sym))) { toast(lines.join(' / ')); return; }
   const title = whileAway ? '앱이 꺼져 있는 동안 포지션이 닫혔어요' : '포지션이 닫혔어요';
-  if (store.lsGet('testNoAlert', 0) === 1) { toast(lines.join(' / ')); return; } // 자동 테스트용
-  showCloseAlert(title, lines);
+  // '오토 모드를 켰어요'처럼 아래쪽 알림으로(직접 닫은 건 짧게, 나머진 6초)
+  if (list.every((x) => cw.isSelf(x.sym))) { toast(lines.join(' / ')); return; }
+  toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
   notify(title, lines.join('\n'));
   try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch { /* 무시 */ }
+}
+// 진입 알림 — 닫힘 알림과 같은 아래쪽 알림
+async function onPosOpened(list, whileAway) {
+  await new Promise((r) => setTimeout(r, 800)); // 어느 쪽(규칙/회의/수동) 진입인지 기록이 남을 시간
+  const SRC = { rule: '규칙', office: '회의', manual: '수동' };
+  const lines = list.map((x) => {
+    const p = S.positions.find((q) => q.symbol === x.sym) || x.n;
+    const src = srcOf({ symbol: x.sym, openedAt: x.n.openedAt, at: Date.now() });
+    const side = x.n.side === 'long' ? '롱' : '숏';
+    return `${short(x.sym)} ${side} ${x.add ? '추가 진입' : '진입'} · ${p.lev}배 · 증거금 ${money(p.im || (p.size * p.avg) / p.lev)} ${unit()} · ${SRC[src] || '수동'}`;
+  });
+  lines.forEach((l) => log('open', null, `[알림] ${l}`));
+  const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
+  toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
+  notify(title, lines.join('\n'));
+  try { navigator.vibrate && navigator.vibrate(150); } catch { /* 무시 */ }
 }
 function showCloseAlert(title, lines) {
   const el = $('#closealert');
@@ -92,13 +108,13 @@ async function askNotify() {
 }
 
 // ── 공통 UI ───────────────────────────────────────────────────
-function toast(msg, bad = false) {
+function toast(msg, bad = false, ms = 3200) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.toggle('bad', bad);
   t.hidden = false;
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => { t.hidden = true; }, 3200);
+  toast.h = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 function confirmSheet(title, lines, okText = '확인', danger = false) {
@@ -146,7 +162,7 @@ async function refresh() {
     S.wallet = w;
     S.positions = p;
     S.err = null;
-    cw.check(onPosClosed);
+    cw.check(onPosClosed, onPosOpened);
   } catch (e) {
     S.err = bybit.explain(e);
   }
@@ -792,7 +808,7 @@ async function onTradeClick(e) {
         `손절 ${fmtPrice(anchorPlan(m).sl)} · 목표 ${fmtPrice(anchorPlan(m).tp)} (판정 거리 그대로, 지금 가격 기준)`,
         S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요.' : '실전 바이비트 계정에서 실제 돈으로 체결돼요.',
       ], '진입하기');
-      if (ok) { const ap = anchorPlan(m); guard(() => act.openManual({ sym: ui.sym, side: m.final, pct: ui.pct, lev: ui.lev, tpPrice: ap.tp, slPrice: ap.sl }), '판정대로 진입했어요'); }
+      if (ok) { const ap = anchorPlan(m); guard(() => act.openManual({ sym: ui.sym, side: m.final, pct: ui.pct, lev: ui.lev, tpPrice: ap.tp, slPrice: ap.sl, src: 'office' }), '판정대로 진입했어요'); }
       break;
     }
     case 'tp': guard(() => act.setTpPct({ sym: ui.sym, tpPct: v }), v ? '익절을 걸었어요' : '익절을 없앴어요'); break;
@@ -1183,6 +1199,7 @@ const RENDER = {
       if (b.dataset.act === 'syconnect') {
         b.disabled = true; b.textContent = '연결하는 중…';
         try {
+          cw.silenceNext();
           const r = await sync.connect($('#sy-token').value, $('#sy-name').value);
           toast(r.created ? '연동을 만들었어요 — 다른 기기에도 같은 토큰을 넣으세요' : '연동했어요 — 다른 기기의 데이터를 받아왔어요');
         } catch (err) { toast(err.message, true); }

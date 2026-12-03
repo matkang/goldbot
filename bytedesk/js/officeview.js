@@ -196,15 +196,15 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     if (st.n) wb.querySelector('.wb-win').style.width = `${st.rate}%`;
     if (!list.length && all.length) { box.innerHTML = `<p class="dim small">${SRC_LABEL[resSrc]}로 끝난 거래가 아직 없어요.</p>`; return; }
     if (!list.length) { box.innerHTML = `<p class="dim small">아직 끝난 거래가 없어요. ${paperMode ? '모의 투자로' : '실전에서'} 거래가 끝나면 여기에 쌓여요.</p>`; return; }
-    const SHOW = 30;
-    box.innerHTML = `<div class="res-head"><span>#</span><span>코인</span><span>손익</span><span>수익률</span></div>` + list.slice(0, SHOW).map((r, i) => {
+    const SHOW = 300;
+    box.innerHTML = `<div class="res-head"><span>#</span><span>코인</span><span>손익</span><span>수익률</span></div><div class="res-scroll">` + list.slice(0, SHOW).map((r, i) => {
       const d = new Date(r.at);
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       const cls = r.pnl >= 0 ? 'up' : 'down';
       return `<div class="res-row4"><b class="rn">${list.length - i}</b>
         <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${tabs.hidden ? '' : `<i class="srcb s-${r.src}">${SRC_LABEL[r.src] || ''}</i>`}${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
         <b class="${cls}">${money2(r.pnl)}</b><b class="${cls}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}%</b></div>`;
-    }).join('') + `<p class="dim small">${list.length > SHOW ? `최근 ${SHOW}건만 보여요(전체 ${list.length}건은 설정 → 매매 기록) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
+    }).join('') + `</div><p class="dim small">${list.length > SHOW ? `최근 ${SHOW}건만 보여요(전체 ${list.length}건은 설정 → 매매 기록) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
   }
 
   function renderTape() {
