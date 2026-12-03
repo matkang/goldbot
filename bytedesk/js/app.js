@@ -14,7 +14,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -880,7 +880,7 @@ const RENDER = {
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-act="sfx"><b>효과음 ${sfx.settings().on ? '켜짐' : '꺼짐'}</b><span>회의 말소리·판정·진입·익절/손절 소리 · 크기 ${Math.round(sfx.settings().vol * 100)}% · 누르면 ${sfx.settings().on ? '크기 바꾸기/끄기' : '켜기'}</span></button>
       <button type="button" data-act="notify"><b>포지션 닫힘 알림</b><span>${'Notification' in window ? (Notification.permission === 'granted' ? '켜짐 · 화면 알림 + 앱 안 알림' : '앱 안 알림만 · 누르면 휴대폰 알림도 켜요') : '앱 안 알림만 · 휴대폰 알림은 홈 화면 앱에서'}</span></button>
-      <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
+      <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 새 버전은 자동으로 바뀌어요 · 누르면 지금 확인</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
       <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
     </nav><p class="dim center">바이트데스크 v${VERSION} · 이 앱은 투자 조언이 아니에요<br>글꼴: 갈무리(Galmuri, SIL OFL 1.1)</p>`;
@@ -891,8 +891,8 @@ const RENDER = {
       if (e.target.closest('[data-act="notify"]')) { askNotify(); return; }
       if (e.target.closest('[data-act="sfx"]')) {
         const c = sfx.settings();
-        // 끔 → 50% → 100% → 25% → 끔 순서로
-        const next = !c.on ? { on: true, vol: 0.5 } : c.vol >= 0.99 ? { on: true, vol: 0.25 } : c.vol <= 0.26 ? { on: false, vol: c.vol } : { on: true, vol: 1 };
+        // 25% → 50% → 100% → 꺼짐 → 25% 순서로
+        const next = !c.on ? { on: true, vol: 0.25 } : c.vol <= 0.26 ? { on: true, vol: 0.5 } : c.vol <= 0.51 ? { on: true, vol: 1 } : { on: false, vol: c.vol };
         sfx.set(next);
         if (next.on) sfx.play('win');
         toast(next.on ? `효과음 켜짐 · 크기 ${Math.round(next.vol * 100)}%` : '효과음 꺼짐');
@@ -1311,6 +1311,45 @@ function installBanner() {
 
 // 설정 → 업데이트 확인: 서버의 최신 버전과 비교해서 다르면 바로 새로 불러옴(앱 껐다 켤 필요 없음)
 let swReg = null;
+// ── 자동 업데이트 ─────────────────────────────────────────────
+// 새 버전이 올라오면 알아서 다시 불러옴(포지션·오토 모드는 그대로 이어짐). 주문 확인창·입력 중·회의 중엔 기다렸다가.
+const cmpVer = (a, b) => { const x = String(a).split('.').map(Number); const y = String(b).split('.').map(Number); for (let i = 0; i < 3; i += 1) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
+function busyNow() {
+  if (!$('#sheet').hidden) return true;
+  const a = document.activeElement;
+  if (a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName)) return true;
+  const mb = document.getElementById('meet-btn');
+  if (mb && mb.disabled) return true;
+  if (btUi.busy) return true;
+  return false;
+}
+async function remoteVersion() {
+  const r = await fetch(`./js/app.js?v=${Date.now()}`, { cache: 'no-store' });
+  return ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1] || null;
+}
+let autoUpdWait = null;
+async function autoUpdate() {
+  if (document.visibilityState !== 'visible') return;
+  const last = store.lsGet('autoUpdAt', 0);
+  if (Date.now() - last < 2 * 60e3) return; // 다시 불러온 직후 반복 방지
+  let remote;
+  try { remote = await remoteVersion(); } catch { return; }
+  if (!remote || cmpVer(remote, VERSION) <= 0) return;
+  if (busyNow()) { clearTimeout(autoUpdWait); autoUpdWait = setTimeout(autoUpdate, 15000); return; }
+  store.lsSet('autoUpdAt', Date.now());
+  store.lsSet('updatedFrom', VERSION);
+  if (S.run && S.run.on) log('info', null, `v${remote}로 자동 업데이트 — 오토 모드는 이어서 실행돼요`);
+  toast(`새 버전 v${remote}로 바꿔요…`);
+  try { if (swReg && swReg.update) await swReg.update(); } catch { /* 무시 */ }
+  if (swReg && swReg.waiting) { swReg.waiting.postMessage('skip'); setTimeout(() => location.reload(), 1500); } else setTimeout(() => location.reload(), 800);
+}
+function afterUpdateNotice() {
+  const from = store.lsGet('updatedFrom', null);
+  if (!from) return;
+  store.lsSet('updatedFrom', null);
+  if (from !== VERSION) toast(`v${from} → v${VERSION}로 자동 업데이트됐어요`, false, 5000);
+}
+
 async function checkUpdate() {
   const sub = $('#updsub');
   if (sub) sub.textContent = '확인 중…';
@@ -1322,6 +1361,7 @@ async function checkUpdate() {
     if ((remote && remote !== VERSION) || waiting) {
       if (sub) sub.textContent = `v${remote || '새 버전'}로 바꾸는 중…`;
       toast(`v${remote || '새 버전'}로 업데이트해요`);
+      store.lsSet('updatedFrom', VERSION);
       if (S.run && S.run.on) log('info', null, '업데이트로 다시 불러옴 — 오토 모드는 이어서 실행돼요');
       if (swReg && swReg.waiting) { swReg.waiting.postMessage('skip'); setTimeout(() => location.reload(), 1500); return; }
       setTimeout(() => location.reload(), 600);
@@ -1341,12 +1381,14 @@ function registerSW() {
     swReg = reg || null;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && reg && reg.update) reg.update().catch(() => {}); });
     const ask = (w) => {
-      const t = $('#update-toast');
-      t.hidden = false;
-      $('#update-apply').onclick = () => {
-        if (S.run && S.run.on) log('info', null, '업데이트로 다시 불러옴 — 오토 모드는 이어서 실행돼요');
+      // 새 버전이 준비되면 바로(입력·확인창·회의 중이면 끝난 뒤) 바꿈
+      const go2 = () => {
+        if (busyNow()) { setTimeout(go2, 15000); return; }
+        store.lsSet('updatedFrom', VERSION);
+        if (S.run && S.run.on) log('info', null, '자동 업데이트로 다시 불러옴 — 오토 모드는 이어서 실행돼요');
         w.postMessage('skip');
       };
+      go2();
     };
     if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
     reg.addEventListener('updatefound', () => {
@@ -1692,6 +1734,10 @@ async function boot() {
   });
   installBanner();
   registerSW();
+  afterUpdateNotice();
+  setTimeout(autoUpdate, 8000);
+  setInterval(autoUpdate, 3 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(autoUpdate, 1500); });
   route();
 }
 
