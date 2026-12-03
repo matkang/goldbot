@@ -348,3 +348,10 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .res-row4 { padding: 7px 2px; border-bottom: 1px solid #2e2e58; font-size: 14px; font-variant-numeric: tabular-nums; }
 .res-row4 .rn { color: #f5c842; font-size: 13px; }
 .rc small { display: block; font-size: 11px; color: #8384b8; }
+
+/* 기기 연동 */
+.sync-b { font: inherit; font-size: 11px; padding: 2px 6px; border-radius: 6px; border: 1px solid #3a4a5e; background: #1b2633; color: #9fc3ea; white-space: nowrap; }
+.sync-b.lead { color: #8fe3a8; border-color: #2f6043; background: #17281f; }
+.field.col { flex-direction: column; align-items: stretch; gap: 4px; }
+.sy-in { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 9px 10px; border-radius: 8px; border: 1px solid #3a4658; background: #121a24; color: inherit; }
+ul.tight { padding-left: 18px; margin: 8px 0; font-size: 12.5px; line-height: 1.55; }

@@ -27,6 +27,11 @@ export async function reset(start = 10000) {
   onChange();
 }
 export const state = () => st;
+// 다른 기기에서 받은 모의 계좌로 바꿈(기기 연동)
+export function adopt(remote) {
+  if (remote && remote.pos) st = remote;
+  onChange();
+}
 
 function liqPrice(p) {
   const dir = p.side === 'long' ? 1 : -1;

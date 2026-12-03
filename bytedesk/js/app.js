@@ -3,13 +3,14 @@ import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
 import * as paper from './paper.js';
+import * as sync from './sync.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.5.6';
+const VERSION = '1.6.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -144,7 +145,7 @@ function onTicker(sym, d, type) {
   if (d.lowPrice24h) t.low24 = +d.lowPrice24h;
   if (d.openInterestValue) t.oiValue = +d.openInterestValue;
   S.tickers[sym] = t;
-  if (S.mode === 'paper' && t.last) paper.onPrice(sym, t.last);
+  if (S.mode === 'paper' && t.last && sync.isLeader()) paper.onPrice(sym, t.last); // 연동 중이면 작동 기기만 체결
   if (type === 'snapshot' || sym === ui.sym) emitThrottled();
 }
 let tickPending = false;
@@ -196,6 +197,7 @@ async function setMode(mode) {
   S.mode = mode;
   store.lsSet('tradeMode', mode);
   await applyMode();
+  if (sync.enabled()) { if (sync.isLeader()) sync.push(); else sync.claim(); }
   toast(mode === 'paper' ? '모의 투자로 바꿨어요' : '실전으로 바꿨어요 — 실제 돈으로 주문돼요');
   route();
 }
@@ -226,7 +228,7 @@ function tradeStats(list, base) {
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────
-const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper'];
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync'];
 function route() {
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
@@ -252,11 +254,13 @@ function renderStrip() {
   else bal = S.err || '잔고 불러오는 중…';
   s.innerHTML = `<span class="mode-sw"><button type="button" data-m="paper" class="${S.mode === 'paper' ? 'on' : ''}">모의</button><button type="button" data-m="live" class="${S.mode === 'live' ? 'on live' : ''}">실전</button></span>
     <span class="bal">${esc(bal)}</span>
+    ${sync.enabled() ? `<button type="button" class="sync-b ${sync.isLeader() ? 'lead' : 'view'}" data-sync="1">${sync.isLeader() ? '⇄작동' : '⇄보기'}</button>` : ''}
     <span class="dots"><i class="d ${dot(S.wsPub)}" title="시세"></i>${S.mode === 'live' && S.key ? `<i class="d ${S.wsPriv === 'open' ? 'ok' : 'bad'}" title="계정"></i>` : ''}</span>`;
   s.hidden = false;
   s.onclick = (e) => {
     const b = e.target.closest('[data-m]');
     if (b) { setMode(b.dataset.m); return; }
+    if (e.target.closest('[data-sync]')) { go('sync'); return; }
     if (S.mode === 'live' && !S.key) go('keys');
   };
 }
@@ -656,6 +660,7 @@ function renderAuto() {
       <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
+      ${!sync.isLeader() ? `<p class="warn">⇄ 지금 ${esc(sync.info.other || '다른 기기')}에서 오토 모드가 돌고 있어요. 이 기기는 보기만 해요. 여기서 주문하거나 멈추면 이 기기가 넘겨받아요.</p>` : ''}
       <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
@@ -770,6 +775,7 @@ const RENDER = {
       <button type="button" data-go="paper"><b>모의 투자</b><span>${S.mode === 'paper' ? '사용 중 · ' : ''}시작 금액·초기화</span></button>
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
+      <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
@@ -782,6 +788,7 @@ const RENDER = {
       if (e.target.closest('[data-act="reset"]')) {
         if (await confirmSheet('이 기기 데이터 지우기', ['연결한 키, 설정, 기록을 이 기기에서 지워요. 바이비트 계정의 포지션은 그대로예요.'], '지우기', true)) {
           await engine.stop('데이터 지움');
+          await sync.disconnect(); // 연동 저장소(다른 기기)에는 영향 없게 먼저 끊음
           for (const k of ['bybitKey', 'settings', 'run', 'logs']) await store.del(k);
           try { localStorage.clear(); } catch { /* 무시 */ }
           location.hash = '';
@@ -1003,6 +1010,53 @@ const RENDER = {
     };
   },
 
+  sync() {
+    const el = screenBody('sync');
+    if (!sync.enabled()) {
+      el.innerHTML = `<section class="card guide"><div class="card-h"><b>아이폰·아이패드 같이 보기</b></div>
+        <p class="dim">설정·모의 잔액·포지션·오토 모드·매매 기록을 형 깃허브의 <b>비공개 저장소(Gist)</b> 하나에 올려서 두 기기가 같은 걸 보게 해요. 실전 바이비트 키는 옮기지 않아요(기기마다 따로 연결).</p>
+        <ol><li><a href="https://github.com/settings/tokens/new?scopes=gist&description=bytedesk-sync" target="_blank" rel="noopener"><b>여기</b></a>를 눌러 깃허브 토큰을 만들어요. 권한은 <b>gist</b> 하나만 체크된 그대로 두고, 만료(Expiration)는 원하는 대로.</li>
+        <li>맨 아래 <b>Generate token</b> → 나온 <b>ghp_…</b> 값을 복사해요.</li>
+        <li>아래에 붙여넣고 연결. 다른 기기에서도 같은 토큰을 넣으면 끝.</li></ol>
+        <label class="field col"><span>깃허브 토큰</span><input id="sy-token" class="sy-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…"></label>
+        <label class="field col"><span>이 기기 이름</span><input id="sy-name" class="sy-in" value="${esc(sync.guessName())}"></label>
+        <button type="button" class="btn primary big" data-act="syconnect">연결하기</button>
+        <p class="dim">처음 연결한 기기의 데이터가 올라가고, 그다음 기기는 그걸 받아와요. 그다음 기기에 있던 모의 기록은 덮어써져요.</p></section>`;
+    } else {
+      const i = sync.info;
+      const lead = sync.isLeader();
+      el.innerHTML = `<section class="card"><div class="card-h"><b>기기 연동</b><span class="tag">${lead ? '작동 중' : '보는 중'}</span></div>
+        <p>이 기기: <b>${esc(sync.deviceName())}</b> · ${lead ? '오토 모드·모의 체결을 <b>이 기기</b>가 처리하고 올려요' : `<b>${esc(i.other || '다른 기기')}</b>가 작동 중 — 이 기기는 5초마다 받아서 보여줘요`}</p>
+        <p class="dim" id="sy-st">${i.err ? `⚠ ${esc(i.err)}` : i.at ? `마지막으로 맞춘 시각 ${new Date(i.at).toLocaleTimeString('ko-KR')}` : '맞추는 중…'}</p>
+        ${lead ? '' : '<button type="button" class="btn primary" data-act="sytake">이 기기에서 작동하기</button>'}
+        <ul class="dim tight"><li>보기 기기에서 주문·청산·설정·오토 켜기/멈추기를 하면 그 기기가 바로 작동을 넘겨받아요.</li>
+        <li>작동 기기 앱이 꺼지거나 잠들어 45초 동안 소식이 없으면, 켜져 있는 다른 기기가 자동으로 이어받아요(오토 모드도 거기서 계속).</li>
+        <li>실전 모드는 각 기기에 바이비트 키를 따로 연결해야 그 기기가 작동할 수 있어요.</li></ul>
+        <label class="field col"><span>이 기기 이름</span><input id="sy-name" class="sy-in" value="${esc(sync.deviceName())}"></label>
+        <div class="row2"><button type="button" class="btn ghost" data-act="syname">이름 저장</button><button type="button" class="btn danger" data-act="sydisc">연동 끊기</button></div></section>`;
+    }
+    el.onclick = async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      if (b.dataset.act === 'syconnect') {
+        b.disabled = true; b.textContent = '연결하는 중…';
+        try {
+          const r = await sync.connect($('#sy-token').value, $('#sy-name').value);
+          toast(r.created ? '연동을 만들었어요 — 다른 기기에도 같은 토큰을 넣으세요' : '연동했어요 — 다른 기기의 데이터를 받아왔어요');
+        } catch (err) { toast(err.message, true); }
+        RENDER.sync(); renderStrip();
+      } else if (b.dataset.act === 'sytake') {
+        if (S.mode === 'live' && !S.key) { toast('실전 모드라서 이 기기에 바이비트 키를 먼저 연결해야 해요', true); return; }
+        await sync.claim(); toast('이 기기가 작동을 넘겨받았어요'); RENDER.sync();
+      } else if (b.dataset.act === 'syname') {
+        await sync.rename($('#sy-name').value); toast('이름을 저장했어요'); RENDER.sync();
+      } else if (b.dataset.act === 'sydisc') {
+        if (!(await confirmSheet('연동 끊기', ['이 기기만 연동에서 빠져요. 지금 데이터는 이 기기에 그대로 남고, 깃허브에 올라간 데이터도 그대로예요.'], '끊기', true))) return;
+        await sync.disconnect(); toast('연동을 끊었어요'); RENDER.sync(); renderStrip();
+      }
+    };
+  },
+
   install() {
     const el = screenBody('install');
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -1079,6 +1133,23 @@ function registerSW() {
 }
 
 // ── 시작 ──────────────────────────────────────────────────────
+// 다른 기기에서 바뀐 걸 받았을 때(기기 연동)
+let remoteMode = null;
+async function onRemote(d) {
+  const data = d.data || {};
+  S.settings = merge(data.settings);
+  S.run = data.run || null;
+  S.logs = data.logs || [];
+  if (data.paper) paper.adopt(data.paper);
+  remoteMode = d.mode || null;
+  if (d.mode && d.mode !== S.mode && !(d.mode === 'live' && !S.key)) {
+    S.mode = d.mode; store.lsSet('tradeMode', S.mode);
+    await applyMode();
+  } else await refresh();
+  emit('settings'); emit('run'); emit('log');
+  if (['history', 'paper'].includes(location.hash.slice(1))) route();
+}
+
 async function boot() {
   document.querySelectorAll('.back-btn').forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go(ui.mode)); });
   document.querySelectorAll('.mode-btn').forEach((b) => { b.onclick = () => go(b.dataset.mode); });
@@ -1117,6 +1188,18 @@ async function boot() {
     }
   });
 
+  await sync.init({
+    applied: onRemote,
+    role: (lead) => { engine.setActive(lead); renderStrip(); if (!$('#panel-trade').hidden) renderAuto(); },
+    status: () => {
+      renderStrip();
+      const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+      if (location.hash === '#sync' && !typing) RENDER.sync();
+    },
+    mode: () => S.mode,
+    canLead: () => !(remoteMode === 'live' && !S.key),
+  });
+  engine.setActive(sync.isLeader());
   engine.init({ refresh, meetingFor });
   setInterval(refresh, 10000);
   setInterval(() => { if (!$('#panel-trade').hidden && S.run && S.run.on) renderAuto(); }, 30000);

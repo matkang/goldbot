@@ -10,11 +10,26 @@ let lockRelease = null;
 let wake = null;
 const chains = {};
 let timer = null;
+let active = true; // 기기 연동에서 '보기 기기'면 false — 판단·주문을 하지 않음
+
+// 작동 기기가 되거나(true) 보기 기기가 될 때(false)
+export function setActive(on) {
+  if (active === on) return;
+  active = on;
+  if (!on) {
+    clearInterval(timer); timer = null;
+    try { wake && wake.release(); } catch { /* 무시 */ }
+    wake = null;
+    if (lockRelease) { lockRelease(); lockRelease = null; }
+    emit('run');
+  } else if (S.run && S.run.on) resume();
+}
+export const isActive = () => active;
 
 export function init({ refresh, meetingFor }) {
   refreshFn = refresh;
   meetingFn = meetingFor || null;
-  if (S.run && S.run.on) resume();
+  if (S.run && S.run.on && active) resume();
 }
 
 function serial(sym, fn) {
@@ -73,6 +88,7 @@ export async function start(opts) {
 }
 
 async function resume() {
+  if (!active) return;
   if (!S.client || (S.run.env && S.run.env !== S.client.env)) { await stop('모의/실전이 바뀌어 멈춤'); return; }
   if (!(await grabLock())) return;
   if (Date.now() > S.run.until) { await stop('시간 끝'); return; }
@@ -102,7 +118,7 @@ function loop() {
 
 // 15초마다: 끝난 매매 정리, 시간·횟수 끝 확인
 async function watchdog() {
-  if (!S.run || !S.run.on) return;
+  if (!active || !S.run || !S.run.on) return;
   try { await refreshFn(); } catch { /* 다음에 */ }
   for (const sym of Object.keys(S.run.trades)) {
     if (!posOf(sym)) await serial(sym, () => finish(sym));
@@ -133,7 +149,7 @@ async function finish(sym) {
 
 // 5분봉이 닫힐 때 app.js가 부른다
 export function onBarClose(sym) {
-  if (!S.run || !S.run.on || !S.run.symbols.includes(sym)) return;
+  if (!active || !S.run || !S.run.on || !S.run.symbols.includes(sym)) return;
   serial(sym, () => step(sym));
 }
 
@@ -250,7 +266,7 @@ async function placeSl(sym, p, inst, stage) {
 
 // 앱을 나갔다 돌아왔을 때(또는 다시 불러왔을 때) 그사이 놓친 5분봉 판단을 한 번 따라잡음
 export function catchUp() {
-  if (!S.run || !S.run.on) return;
+  if (!active || !S.run || !S.run.on) return;
   S.run.symbols.forEach((sym) => serial(sym, () => step(sym)));
 }
 
