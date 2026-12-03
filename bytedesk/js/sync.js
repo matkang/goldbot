@@ -23,6 +23,7 @@ let lease = null;     // 원격 작동 기기 { dev, name, since, until }
 let leader = true;
 let since = 0;        // 이 기기가 작동을 맡은 시각
 let applying = false;
+let lastOther = 0;  // 다른 기기 문서 중 마지막으로 본 시각
 let dirty = false;
 let pushing = null;
 let lastPush = 0;
@@ -111,7 +112,8 @@ function report() {
 async function seen(d) {
   if (!d) return;
   if (d.lease) lease = d.lease;
-  const newer = (d.rev || 0) > base && d.dev !== cfg.dev;
+  const newer = d.dev !== cfg.dev && ((d.rev || 0) > base || (d.at || 0) > lastOther);
+  if (d.dev !== cfg.dev) lastOther = Math.max(lastOther, d.at || 0);
   if (leader && theirs(d.lease) && alive(d.lease) && (d.lease.since || 0) > since) {
     setRole(false); // 다른 기기가 나중에 넘겨받음 → 나는 보기로
   }
@@ -127,7 +129,10 @@ export async function push(force = false) {
   dirty = false;
   pushing = (async () => {
     try {
-      if (!force) { await seen(await pull()); if (!leader) return; }
+      if (!force) { await seen(await pull()); if (!leader) return; } else {
+        // 넘겨받을 때도 최신 번호(rev)를 먼저 확인 — 낡은 번호로 올리면 다른 기기가 '옛날 것'으로 보고 무시함
+        try { etag = null; const d = await pull(); if (d) base = Math.max(base, d.rev || 0); } catch { /* 그래도 올림 */ }
+      }
       const body = JSON.stringify({ files: { [FILE]: { content: JSON.stringify(doc(await snapshot())) } } });
       const res = await gh(`/gists/${cfg.gistId}`, { method: 'PATCH', body, keepalive: body.length < 60000 && document.visibilityState !== 'visible' });
       etag = null;
