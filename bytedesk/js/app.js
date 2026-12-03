@@ -1,4 +1,4 @@
-import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl } from './state.js';
+import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl, srcOf } from './state.js';
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.8.3';
+const VERSION = '1.9.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -214,7 +214,7 @@ const lastPrice = (sym) => {
 async function tradeHistory(limit = 50) {
   if (!S.client) return { list: [], base: 0 };
   const raw = await S.client.closedPnl(limit);
-  const list = raw.map((x) => ({ ...x, roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
+  const list = raw.map((x) => ({ ...x, src: srcOf(x), roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
   const total = list.reduce((a, x) => a + x.pnl, 0);
   // 수익률 기준: 모의 = 시작 금액, 실전 = 지금 자산에서 이 기록들의 손익을 뺀 값
   const base = S.mode === 'paper' ? paper.state().start : Math.max(1, (S.wallet ? S.wallet.equity : 0) - total);
@@ -334,7 +334,7 @@ async function followVerdict(m) {
     return;
   }
   try {
-    await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: ap.tp, slPrice: ap.sl });
+    await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: ap.tp, slPrice: ap.sl, src: 'office' });
     toast(`판정대로 자동 진입했어요 — ${short(sym)} ${m.final === 'long' ? '롱' : '숏'}${S.mode === 'paper' ? ' (모의)' : ''}`);
     await refresh();
   } catch (e) {
@@ -669,7 +669,7 @@ function renderAuto() {
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button><button type="button" class="btn ghost" data-act="btgo">백테스트</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
-  el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">${S.settings.auto.source === 'office' ? '회의 판정' : '지표 신호'}</span></div>${body}</section>`;
+  el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">${{ office: '회의 판정', both: '규칙+회의' }[S.settings.auto.source] || '지표 신호'}</span></div>${body}</section>`;
 }
 
 function renderOthers() {
@@ -869,8 +869,11 @@ const RENDER = {
       <section class="card"><div class="card-h"><b>종목</b><span class="dim">최대 ${a.maxSymbols}개</span></div>
         <div class="chips" id="symchips">${COINS.map((c) => `<button type="button" class="chip ${a.symbols.includes(c) ? 'on' : ''}" data-sym="${c}">${short(c)}</button>`).join('')}</div></section>
       <section class="card"><div class="card-h"><b>진입 신호</b></div>
-        <div class="seg" id="srcseg"><button type="button" data-src="rule" class="${a.source !== 'office' ? 'on' : ''}">진입 규칙(RSI+밴드)</button><button type="button" data-src="office" class="${a.source === 'office' ? 'on' : ''}">사무실 회의 판정</button></div>
-        <p class="dim">회의 판정은 5분봉이 닫힐 때마다 회의를 열어 롱/숏 승인이 나면 진입해요(관망이면 쉼).</p></section>
+        <div class="seg" id="srcseg"><button type="button" data-src="rule" class="${(a.source || 'rule') === 'rule' ? 'on' : ''}">진입 규칙</button><button type="button" data-src="office" class="${a.source === 'office' ? 'on' : ''}">회의 판정</button><button type="button" data-src="both" class="${a.source === 'both' ? 'on' : ''}">둘 다</button></div>
+        <p class="dim">진입 규칙 = 아래 '진입 규칙'·'판단하는 봉'대로(백테스트한 방식). 회의 판정 = 봉이 닫힐 때마다 회의를 열어 롱/숏이면 진입.</p>
+        <p class="dim">둘 다 = 규칙은 '판단하는 봉'마다, 회의는 아래 '회의 주기'마다 따로 판단해요. 한 코인엔 포지션이 하나라서 먼저 들어간 쪽이 끝날 때까지 관리해요. 회의로 들어간 매매는 판정의 손절·목표가로 걸고 물타기를 안 해요. 결과는 사무실 '내 거래 결과'에서 규칙/회의로 나눠 보여요.</p>
+        <span class="lbl">회의 주기 (둘 다일 때)</span>
+        <div class="seg">${[['5', '5분'], ['15', '15분'], ['60', '1시간']].map(([v, l]) => `<button type="button" data-otf="${v}" class="${(a.officeTf || '15') === v ? 'on' : ''}">${l}</button>`).join('')}</div></section>
       <section class="card"><div class="card-h"><b>회의 시작 → 판정 바로 진입</b></div>
         <div class="seg" id="folseg"><button type="button" data-fol="off" class="${a.follow === 'off' ? 'on' : ''}">끔</button><button type="button" data-fol="paper" class="${(a.follow || 'paper') === 'paper' ? 'on' : ''}">모의만</button><button type="button" data-fol="all" class="${a.follow === 'all' ? 'on' : ''}">모의+실전</button></div>
         <p class="dim">사무실에서 회의 시작을 눌러 LONG/SHORT가 나오면 버튼 없이 바로 진입해요. 증거금 = 1차 증거금(%) · 배율 = 위 배율, 손절·목표 = 판정 가격. 그 코인에 이미 포지션이 있으면 건너뛰어요.</p>
@@ -924,7 +927,8 @@ const RENDER = {
       </section>
       <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>`;
     let syms = [...a.symbols];
-    let src = a.source === 'office' ? 'office' : 'rule';
+    let src = ['office', 'both'].includes(a.source) ? a.source : 'rule';
+    let otf = a.officeTf || '15';
     let fol = a.follow || 'paper';
     let atf = a.tf || '5';
     let aexit = a.exit === 'atr' ? 'atr' : 'roe';
@@ -940,6 +944,8 @@ const RENDER = {
         if (fb.dataset.fol === 'all' && fol !== 'all' && !(await confirmSheet('실전에서도 자동 진입', ['실전일 때 회의 판정이 나오면 확인 없이 실제 돈으로 바로 주문해요.', '원금 손실이 날 수 있어요.'], '켜기', true))) return;
         fol = fb.dataset.fol; el.querySelectorAll('[data-fol]').forEach((x) => x.classList.toggle('on', x === fb)); return;
       }
+      const ob = e.target.closest('[data-otf]');
+      if (ob) { otf = ob.dataset.otf; el.querySelectorAll('[data-otf]').forEach((x) => x.classList.toggle('on', x === ob)); return; }
       const sb = e.target.closest('[data-src]');
       if (sb) { src = sb.dataset.src; el.querySelectorAll('[data-src]').forEach((x) => x.classList.toggle('on', x === sb)); return; }
       const c = e.target.closest('[data-sym]');
@@ -969,7 +975,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
+            ...a, officeTf: otf, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
@@ -1000,8 +1006,10 @@ const RENDER = {
     try {
       const { list, base } = await tradeHistory(500);
       const st = tradeStats(list, base);
+      const bySrc = ['rule', 'office', 'manual'].map((k) => [k, tradeStats(list.filter((x) => x.src === k), base)]).filter(([, v]) => v.n);
       box.innerHTML = list.length ? `<p class="sum">${st.n}건 · 승 ${st.wins} 패 ${st.losses} · 승률 ${st.rate.toFixed(0)}% · 합계 <b class="${st.pnl >= 0 ? 'up' : 'down'}">${signed(st.pnl)} ${unit()}</b> (${signed(st.ret, 2)}%)</p>
-        ${list.map((x, i) => `<div class="hrow"><span><b>#${list.length - i}</b> ${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
+        ${bySrc.length > 1 ? bySrc.map(([k, v]) => `<p class="sum small"><span class="srcb s-${k}">${SRC_LABEL[k]}</span> ${v.n}건 · 승률 ${v.rate.toFixed(0)}% · <b class="${v.pnl >= 0 ? 'up' : 'down'}">${signed(v.pnl)} ${unit()}</b> (${signed(v.ret, 2)}%)</p>`).join('') : ''}
+        ${list.map((x, i) => `<div class="hrow"><span><b>#${list.length - i}</b> <span class="srcb s-${x.src}">${SRC_LABEL[x.src]}</span> ${esc(short(x.symbol))} ${x.side === 'long' ? '롱' : '숏'} ${x.lev}배${x.reason ? ` · ${esc(x.reason)}` : ''}</span>
           <span class="dim">${fmtPrice(x.entry)} → ${fmtPrice(x.exit)}</span>
           <b class="${x.pnl >= 0 ? 'up' : 'down'}">${signed(x.pnl)} ${unit()}</b>
           <small class="dim">${new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}` : '<p class="dim">종료된 매매가 없어요</p>';
@@ -1197,6 +1205,7 @@ function registerSW() {
 const btUi = { tf: '15', days: 365, start: 10000, syms: null, busy: false, prog: '', view: null };
 const btMem = {};
 const TF_NAME = { 5: '5분봉', 15: '15분봉', 60: '1시간봉' };
+const SRC_LABEL = { rule: '규칙', office: '회의', manual: '수동' };
 // 오토 설정 한 줄 요약
 function autoSummary(a, pro = S.settings.pro) {
   const rule = RULES[a.rule || 'rsibb'].name;
@@ -1394,9 +1403,10 @@ async function applyVariant(i) {
   if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 프로 모드(날씨별 배율)는 꺼요.');
   if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
   if (S.settings.auto.source === 'office') lines.push('진입 신호를 회의 판정에서 지표 신호로 바꿔요(백테스트와 같게).');
+  if (S.settings.auto.source === 'both') lines.push('진입 신호는 "둘 다(규칙+회의)" 그대로 두고 규칙 쪽 설정만 바꿔요.');
   lines.push('과거에 좋았다고 앞으로도 좋다는 보장은 없어요.');
   if (!(await confirmSheet('이 설정 쓰기', lines, '적용'))) return;
-  S.settings = { ...S.settings, auto: { ...v.cfg, tf, source: 'rule' }, /* 백테스트는 지표 신호 기준 */ pro: v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro };
+  S.settings = { ...S.settings, auto: { ...v.cfg, tf, source: S.settings.auto.source === 'both' ? 'both' : 'rule' }, /* 백테스트는 지표 신호 기준 */ pro: v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro };
   await saveSettings();
   toast('오토 설정을 바꿨어요');
   RENDER.backtest();
@@ -1409,6 +1419,7 @@ async function onRemote(d) {
   S.settings = merge(data.settings);
   S.run = data.run || null;
   S.logs = data.logs || [];
+  S.tags = data.tags || [];
   if (data.paper) paper.adopt(data.paper);
   remoteMode = d.mode || null;
   if (d.mode && d.mode !== S.mode && !(d.mode === 'live' && !S.key)) {
@@ -1472,6 +1483,7 @@ async function boot() {
   engine.init({
     refresh,
     meetingFor,
+    officePlan: anchorPlan,
     barsFor: async (sym, tf) => {
       const ms = bt.TF_MS[tf];
       const bars = await S.market.klines(sym, tf, tf === '60' ? 1000 : 400); // 1시간 흐름은 EMA200이 백테스트와 맞도록 길게

@@ -19,6 +19,7 @@ export const S = {
   settings: merge(null),
   run: null,          // 오토 모드 실행 상태
   logs: [],
+  tags: [],           // 진입 기록 { sym, at, src: 'rule'|'office'|'manual' } — 결과를 규칙/회의/수동으로 나눠 보려고
   wsPub: 'closed',
   wsPriv: 'closed',
   err: null,
@@ -31,6 +32,7 @@ export async function loadSaved() {
   S.settings = merge(await store.get('settings'));
   S.run = await store.get('run');
   S.logs = (await store.get('logs')) || [];
+  S.tags = (await store.get('tags')) || [];
 }
 export async function saveSettings() { await store.set('settings', S.settings); emit('settings'); }
 export async function saveRun() { await store.set('run', S.run); emit('run'); }
@@ -40,6 +42,20 @@ export async function log(kind, sym, text) {
   if (S.logs.length > 300) S.logs.length = 300;
   emit('log');
   try { await store.set('logs', S.logs); } catch { /* 무시 */ }
+}
+
+// 이 진입이 어느 쪽(규칙/회의/수동)인지 남김
+export async function tagTrade(sym, src) {
+  S.tags.push({ sym, at: Date.now(), src });
+  if (S.tags.length > 3000) S.tags.splice(0, S.tags.length - 3000);
+  try { await store.set('tags', S.tags); } catch { /* 무시 */ }
+}
+// 끝난 거래의 출처: 같은 코인에서 그 거래가 열릴 때(모르면 닫힐 때) 이전의 가장 최근 진입 기록
+export function srcOf(x) {
+  const at = x.openedAt ? x.openedAt + 5000 : x.at;
+  let best = null;
+  for (const t of S.tags) if (t.sym === x.symbol && t.at <= at && (!best || t.at > best.at)) best = t;
+  return best ? best.src : 'manual';
 }
 
 export const posOf = (sym) => S.positions.find((p) => p.symbol === sym) || null;

@@ -26,6 +26,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     </section>
     <section class="pcard results">
       <div class="pc-h"><b>◆ 내 거래 결과 ◆</b><span class="pill" id="res-n"></span></div>
+      <div class="ptabs srctabs" id="srctabs" hidden><button type="button" class="on" data-rs="all">전체</button><button type="button" data-rs="rule">규칙</button><button type="button" data-rs="office">회의</button><button type="button" data-rs="manual">수동</button></div>
       <div class="stat3" id="stats"></div>
       <div class="winbar" id="winbar"></div>
       <div id="res"></div>
@@ -151,6 +152,15 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
   if (!seen) { gi = 0; renderGuide(); modal.hidden = false; }
 
   let resAt = 0;
+  let resSrc = 'all';
+  root.querySelector('#srctabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rs]');
+    if (!b) return;
+    resSrc = b.dataset.rs;
+    root.querySelectorAll('[data-rs]').forEach((x) => x.classList.toggle('on', x === b));
+    renderResults();
+  });
+  const SRC_LABEL = { rule: '규칙', office: '회의', manual: '수동' };
   async function renderResults() {
     resAt = Date.now();
     const box = root.querySelector('#res');
@@ -159,7 +169,13 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     root.querySelector('#res-n').textContent = paperMode ? '모의' : '실전';
     let data;
     try { data = await history(); } catch { box.innerHTML = '<p class="dim small">거래 내역을 못 불러왔어요.</p>'; return; }
-    const { list, base, stats } = data;
+    const { base, stats } = data;
+    const all = data.list;
+    const srcs = new Set(all.map((x) => x.src));
+    const tabs = root.querySelector('#srctabs');
+    tabs.hidden = srcs.size < 2 && (S.settings.auto.source || 'rule') !== 'both';
+    if (tabs.hidden) resSrc = 'all';
+    const list = resSrc === 'all' ? all : all.filter((x) => x.src === resSrc);
     const st = stats(list, base);
     const u = unit();
     const money2 = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
@@ -170,6 +186,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     wb.innerHTML = st.n ? `<div class="wb-text"><b>승률 ${st.rate.toFixed(0)}%</b><span><i class="up">${st.wins}승</i> <i class="down">${st.losses}패</i></span></div>
       <div class="wb-bar"><span class="wb-win"></span></div>` : '';
     if (st.n) wb.querySelector('.wb-win').style.width = `${st.rate}%`;
+    if (!list.length && all.length) { box.innerHTML = `<p class="dim small">${SRC_LABEL[resSrc]}로 끝난 거래가 아직 없어요.</p>`; return; }
     if (!list.length) { box.innerHTML = `<p class="dim small">아직 끝난 거래가 없어요. ${paperMode ? '모의 투자로' : '실전에서'} 거래가 끝나면 여기에 쌓여요.</p>`; return; }
     const SHOW = 30;
     box.innerHTML = `<div class="res-head"><span>#</span><span>코인</span><span>손익</span><span>수익률</span></div>` + list.slice(0, SHOW).map((r, i) => {
@@ -177,7 +194,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       const cls = r.pnl >= 0 ? 'up' : 'down';
       return `<div class="res-row4"><b class="rn">${list.length - i}</b>
-        <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
+        <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${tabs.hidden ? '' : `<i class="srcb s-${r.src}">${SRC_LABEL[r.src] || ''}</i>`}${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
         <b class="${cls}">${money2(r.pnl)}</b><b class="${cls}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}%</b></div>`;
     }).join('') + `<p class="dim small">${list.length > SHOW ? `최근 ${SHOW}건만 보여요(전체 ${list.length}건은 설정 → 매매 기록) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
   }

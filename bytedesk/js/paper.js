@@ -161,7 +161,7 @@ export function createPaperClient() {
     },
     async closedPnl(limit = 50) {
       return st.hist.slice(0, limit).map((h) => ({
-        symbol: h.symbol, side: h.side, qty: h.qty, entry: h.avg, exit: h.exit, pnl: h.pnl, lev: h.lev, at: h.at, roe: h.roe, reason: h.reason,
+        symbol: h.symbol, side: h.side, qty: h.qty, entry: h.avg, exit: h.exit, pnl: h.pnl, lev: h.lev, at: h.at, roe: h.roe, reason: h.reason, openedAt: h.openedAt,
       }));
     },
   };

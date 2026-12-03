@@ -1,12 +1,13 @@
 // 오토 모드 — 이 앱 화면이 켜져 있는 동안 5분봉이 닫힐 때마다 판단한다.
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
-import { S, emit, log, saveRun, posOf, unit } from './state.js';
+import { S, emit, log, saveRun, posOf, unit, tagTrade } from './state.js';
 import { explain, roundStep } from './bybit.js';
 import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short, needsHtf, htfTrend, atrExits } from './strategy.js';
 
 let refreshFn = async () => {};
 let meetingFn = null;
-let barsFn = null; // 15분봉 오토용: 닫힌 봉을 새로 받아오는 함수
+let barsFn = null;
+let planFn = null; // 회의 판정 손절·목표를 지금 가격 기준으로 맞추는 함수 // 15분봉 오토용: 닫힌 봉을 새로 받아오는 함수
 let lockRelease = null;
 let wake = null;
 const chains = {};
@@ -27,8 +28,9 @@ export function setActive(on) {
 }
 export const isActive = () => active;
 
-export function init({ refresh, meetingFor, barsFor }) {
+export function init({ refresh, meetingFor, barsFor, officePlan }) {
   refreshFn = refresh;
+  planFn = officePlan || null;
   barsFn = barsFor || null;
   meetingFn = meetingFor || null;
   if (S.run && S.run.on && active) resume();
@@ -153,10 +155,23 @@ async function finish(sym) {
 export function onBarClose(sym, barT) {
   if (!active || !S.run || !S.run.on || !S.run.symbols.includes(sym)) return;
   // 15분봉 오토: 5분봉 세 개가 닫혀 15분봉이 닫힐 때만 판단
-  const tfMs = { 5: 300e3, 15: 900e3, 60: 3600e3 }[S.settings.auto.tf || '5'] || 300e3;
-  if (tfMs > 300e3 && barT !== undefined && (barT + 300e3) % tfMs !== 0) return; // 큰 봉이 닫힐 때만
-  serial(sym, () => step(sym));
+  const due = dueSources(barT);
+  if (!due.length) return;
+  serial(sym, () => step(sym, due));
 }
+
+const TFMS = { 5: 300e3, 15: 900e3, 60: 3600e3 };
+// 이번에 닫힌 5분봉에서 판단할 차례인 쪽: 규칙은 정한 봉, 회의는 회의 봉(둘 다 모드)이 닫힐 때
+function dueSources(barT) {
+  const a = S.settings.auto;
+  const src = a.source || 'rule';
+  const at = (tf) => barT === undefined || (TFMS[tf] || 300e3) <= 300e3 || (barT + 300e3) % TFMS[tf] === 0;
+  const out = [];
+  if (src !== 'office' && at(a.tf || '5')) out.push('rule');
+  if (src !== 'rule' && at(src === 'both' ? (a.officeTf || '15') : (a.tf || '5'))) out.push('office');
+  return out;
+}
+const SRC_NAME = { rule: '규칙', office: '회의' };
 
 function levFor(sym) {
   const a = S.settings.auto;
@@ -166,7 +181,7 @@ function levFor(sym) {
   return a.lev;
 }
 
-async function step(sym) {
+async function step(sym, due = ['rule', 'office']) {
   if (!S.run.on) return;
   const cfg = S.settings.auto;
   const tf = cfg.tf || '5';
@@ -187,6 +202,7 @@ async function step(sym) {
   // 새 진입 — 같은 5분봉으로는 한 번만 판단(앱 복귀 따라잡기·중복 호출에 같은 신호로 두 번 들어가지 않게)
   if (Date.now() > S.run.until || S.run.count + Object.keys(S.run.trades).length >= S.run.maxTrades) return;
   S.run.seen = S.run.seen || {};
+  if ((cfg.source || 'rule') === 'both') { await stepBoth(sym, due, an, cfg); return; }
   if (S.run.seen[sym] === an.t) return;
   S.run.seen[sym] = an.t;
   await saveRun();
@@ -201,10 +217,57 @@ async function step(sym) {
   const tk = S.tickers[sym];
   const nowPx = tk && tk.last ? tk.last : sig.price;
   if (Math.abs(nowPx / sig.price - 1) * 100 > cfg.maxMovePct) { log('info', sym, `${short(sym)} 신호 뒤 가격이 너무 움직여 건너뜀`); return; }
-  await open(sym, sig.side, an, nowPx);
+  await open(sym, sig.side, an, nowPx, cfg.source === 'office' ? 'office' : 'rule');
 }
 
-async function open(sym, side, an, px) {
+// 규칙 + 회의 같이: 규칙 신호가 먼저, 없으면 회의. 한 코인엔 포지션 하나(먼저 들어간 쪽이 관리)
+async function stepBoth(sym, due, an, cfg) {
+  if (due.includes('rule') && S.run.seen[sym] !== an.t) {
+    S.run.seen[sym] = an.t;
+    await saveRun();
+    const sig = an.signal;
+    if (sig && !(cfg.skipWeak && sig.strength === 'weak')) {
+      const tk = S.tickers[sym];
+      const nowPx = tk && tk.last ? tk.last : sig.price;
+      if (Math.abs(nowPx / sig.price - 1) * 100 > cfg.maxMovePct) log('info', sym, `[규칙] ${short(sym)} 신호 뒤 가격이 너무 움직여 건너뜀`);
+      else { await open(sym, sig.side, an, nowPx, 'rule'); if (S.run.trades[sym]) return; }
+    } else if (sig) log('info', sym, `[규칙] ${short(sym)} 약한 신호 건너뜀`);
+  }
+  if (!due.includes('office') || !meetingFn) return;
+  const slot = Math.floor(Date.now() / (TFMS[cfg.officeTf || '15'] || 900e3));
+  const key = `${sym}:office`;
+  if (S.run.seen[key] === slot) return;
+  S.run.seen[key] = slot;
+  await saveRun();
+  const m = await meetingFn(sym);
+  if (!m || m.final === 'flat' || !m.plan) return;
+  log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+  await openOffice(sym, m, an);
+}
+
+// 회의 판정대로 진입: 손절·목표 = 판정 가격(지금 가격 기준으로 다시 맞춤), 물타기 없음
+async function openOffice(sym, m, an) {
+  const cfg = S.settings.auto;
+  const ap = planFn ? planFn(m) : null;
+  if (!ap) return;
+  if (ap.moved < -ap.slPct / 2) { log('info', sym, `[회의] ${short(sym)} 판정 뒤 가격이 불리하게 움직여 건너뜀(${ap.moved.toFixed(2)}%)`); return; }
+  const inst = await S.market.instrument(sym);
+  const lev = Math.min(levFor(sym), inst.maxLev);
+  const w = await S.client.wallet();
+  const plan = entryPlan({ available: w.available, price: ap.px, lev, pct: cfg.firstPct, inst });
+  if (plan.tooSmall) { log('err', sym, `${short(sym)} 잔고가 적어 최소 주문 수량(${plan.minQty})을 못 맞춰요`); return; }
+  await S.client.setLeverage(sym, lev);
+  const tp = roundStep(ap.tp, inst.tick);
+  const sl = roundStep(ap.sl, inst.tick);
+  await S.client.marketOrder({ symbol: sym, side: m.final === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl, linkId: `bd-${Date.now()}` });
+  S.run.trades[sym] = { side: m.final, stage: 1, openedAt: Date.now(), lev, src: 'office', tp: Number(tp), sl: Number(sl) };
+  await saveRun();
+  await tagTrade(sym, 'office');
+  log('open', sym, `[회의] ${short(sym)} ${m.final === 'long' ? '롱' : '숏'} 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp} · 손절 ${sl}`);
+  await refreshFn();
+}
+
+async function open(sym, side, an, px, src = 'rule') {
   const cfg = S.settings.auto;
   const pro = S.settings.pro;
   const inst = await S.market.instrument(sym);
@@ -226,9 +289,10 @@ async function open(sym, side, an, px) {
   const tp = roundStep(ex ? ex.tp : tpPrice(px, side, lev, cfg.tpPct), inst.tick);
   const sl0 = ex ? roundStep(ex.sl, inst.tick) : cfg.slPct > 0 ? roundStep(fixedSlPrice(px, side, lev, cfg.slPct), inst.tick) : undefined;
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl: sl0, linkId: `bd-${Date.now()}` });
-  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev, ...(ex ? { tp: Number(tp), sl: Number(sl0) } : {}) };
+  S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev, src, ...(ex ? { tp: Number(tp), sl: Number(sl0) } : {}) };
   await saveRun();
-  log('open', sym, `${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
+  await tagTrade(sym, src);
+  log('open', sym, `${(S.settings.auto.source || 'rule') === 'both' ? `[${SRC_NAME[src]}] ` : ''}${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
   await refreshFn();
   const p = posOf(sym);
   if (p && !ex && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst, 1);
@@ -290,7 +354,7 @@ async function placeSl(sym, p, inst, stage) {
 // 앱을 나갔다 돌아왔을 때(또는 다시 불러왔을 때) 그사이 놓친 5분봉 판단을 한 번 따라잡음
 export function catchUp() {
   if (!active || !S.run || !S.run.on) return;
-  S.run.symbols.forEach((sym) => serial(sym, () => step(sym)));
+  S.run.symbols.forEach((sym) => serial(sym, () => step(sym, dueSources(undefined))));
 }
 
 export const running = () => !!(S.run && S.run.on);

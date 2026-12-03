@@ -374,3 +374,9 @@ ul.tight { padding-left: 18px; margin: 8px 0; font-size: 12.5px; line-height: 1.
 .bt-list > div b { grid-column: 1 / -1; text-align: right; font-weight: 600; }
 details.card summary { cursor: pointer; }
 .bt-half { display: block; font-size: 11px; color: var(--dim); margin-top: 3px; white-space: normal; } .bt-half i { font-style: normal; }
+
+/* 거래 출처 표시(규칙/회의/수동) */
+.srcb { display: inline-block; font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 4px; margin-right: 4px; border: 1px solid; vertical-align: 1px; }
+.srcb.s-rule { color: #7fc6ff; border-color: #2f5f86; } .srcb.s-office { color: #ffd166; border-color: #8a6d2a; } .srcb.s-manual { color: #b9b7d6; border-color: #4a4a66; }
+.srctabs { display: flex; gap: 4px; margin: 4px 0 6px; } .srctabs button { flex: 1; }
+p.sum.small { font-size: 12.5px; margin: 2px 0; }

@@ -1,5 +1,5 @@
 // 수동 주문 — 트레이딩 탭 버튼들
-import { S, log, posOf, unit } from './state.js';
+import { S, log, posOf, unit, tagTrade } from './state.js';
 import { roundStep, floorStep } from './bybit.js';
 import { entryPlan, tpPrice, short } from './strategy.js';
 
@@ -15,7 +15,7 @@ export async function preview({ sym, pct, lev }) {
   return { inst, px, ...entryPlan({ available, price: px, lev: Math.min(lev, inst.maxLev), pct, inst }) };
 }
 
-export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, slPrice: slAt }) {
+export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, slPrice: slAt, src = 'manual' }) {
   need();
   const inst = await S.market.instrument(sym);
   lev = Math.min(lev, inst.maxLev);
@@ -31,6 +31,7 @@ export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, sl
   if (tp && (Number(tp) - px) * dir <= 0) throw new Error('지금 가격이 이미 목표가를 넘었어요 — 회의를 다시 열어주세요');
   if (sl && (px - Number(sl)) * dir <= 0) throw new Error('지금 가격이 이미 손절가를 넘었어요 — 회의를 다시 열어주세요');
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl });
+  await tagTrade(sym, src);
   log('open', sym, `[${slAt ? '판정' : '수동'}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}${sl ? ` · 손절 ${sl}` : ''}`);
 }
 
