@@ -224,11 +224,12 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     const ps = S.positions;
     if (!ps.length) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
-    el.innerHTML = `<div class="pb-h">◆ 보유 포지션 ${S.mode === 'paper' ? '(모의)' : '(실전)'} ◆</div>` + ps.map((p) => {
+    // 숫자 길이가 바뀌어도 줄이 바뀌지 않게: 칸 너비 고정 · 줄바꿈 없음 · 단위는 머리글로
+    el.innerHTML = `<div class="pb-h">◆ 보유 포지션 ${S.mode === 'paper' ? '(모의)' : '(실전)'} ◆<span>손익 단위 USDT</span></div>` + ps.map((p) => {
       const lp = livePnl(p);
       return `<button type="button" class="pb-row" data-sym="${p.symbol}"><span class="pb-s ${p.side}">${short(p.symbol)} ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</span>
         <b class="${lp.roe >= 0 ? 'up' : 'down'}">${lp.roe >= 0 ? '+' : ''}${lp.roe.toFixed(2)}%</b>
-        <span class="${lp.upl >= 0 ? 'up' : 'down'}">${lp.upl >= 0 ? '+' : ''}${lp.upl.toFixed(2)} ${unit()}</span></button>`;
+        <span class="pb-u ${lp.upl >= 0 ? 'up' : 'down'}">${lp.upl >= 0 ? '+' : ''}${lp.upl.toFixed(2)}</span></button>`;
     }).join('');
   }
   root.querySelector('#posbar').addEventListener('click', (e) => {

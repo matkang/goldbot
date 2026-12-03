@@ -1,4 +1,4 @@
-import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl, srcOf, saveMeet } from './state.js';
+import { S, on, emit, loadSaved, saveSettings, saveRun, log, posOf, unit, modeName, livePnl, srcOf, saveMeet } from './state.js';
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
@@ -14,7 +14,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -403,14 +403,27 @@ function anchorPlan(m) {
   return { px, sl: px * (1 - dir * slPct), tp: px * (1 + dir * tpPct), moved: ((px / m.plan.entry) - 1) * 100 * dir, slPct: slPct * 100 };
 }
 
+// 같은 방향 포지션에 판정대로 추가 매수: 증거금 pct% 더 넣고, 익절·손절을 이번 판정(지금 가격 기준, 익절 2 : 손절 1)으로 다시 걸기
+async function addByVerdict(sym, m, pct) {
+  const ap = anchorPlan(m);
+  await act.addManual({ sym, pct });
+  await refresh();
+  const inst = await S.market.instrument(sym);
+  await S.client.setTpSl(sym, { tp: bybit.roundStep(ap.tp, inst.tick), sl: bybit.roundStep(ap.sl, inst.tick) });
+  if (S.run && S.run.trades && S.run.trades[sym] && S.run.trades[sym].tp) { S.run.trades[sym].tp = +bybit.roundStep(ap.tp, inst.tick); S.run.trades[sym].sl = +bybit.roundStep(ap.sl, inst.tick); await saveRun(); }
+  log('add', sym, `[회의] ${short(sym)} 판정대로 추가 매수 · 익절 ${fmtPrice(ap.tp)} · 손절 ${fmtPrice(ap.sl)}`);
+  await refresh();
+}
+
 // 회의 판정이 롱/숏이면 바로 자동 진입(설정: 끔 / 모의만 / 모의+실전)
 async function followVerdict(m) {
   const mode = S.settings.auto.follow || 'paper';
   if (!m || !m.plan || m.final === 'flat' || !S.client) return;
   if (mode === 'off' || (mode === 'paper' && S.mode !== 'paper')) return;
   const sym = m.sym;
-  if (posOf(sym)) { log('info', sym, `${short(sym)} 이미 포지션이 있어서 판정 자동 진입은 건너뜀`); return; }
-  if (S.run && S.run.on && S.run.trades && S.run.trades[sym]) return;
+  const held = posOf(sym);
+  // 이미 포지션이 있으면: 같은 방향 판정 → 추가 매수, 반대 방향 → 건너뜀
+  if (held && held.side !== m.final) { toast(`${short(sym)} 반대 방향(${held.side === 'long' ? '롱' : '숏'}) 포지션이 있어서 판정 진입은 건너뛰었어요`, true); log('info', sym, `${short(sym)} 반대 방향 포지션이 있어 판정 진입 건너뜀`); return; }
   const a = S.settings.auto;
   const lev = S.settings.pro.on ? (S.settings.pro.levByWeather[m.weather] || a.lev) : a.lev;
   const ap = anchorPlan(m);
@@ -421,6 +434,11 @@ async function followVerdict(m) {
     return;
   }
   try {
+    if (held) {
+      await addByVerdict(sym, m, a.firstPct);
+      toast(`판정대로 추가 매수했어요 — ${short(sym)} ${m.final === 'long' ? '롱' : '숏'}${S.mode === 'paper' ? ' (모의)' : ''}`);
+      return;
+    }
     await act.openManual({ sym, side: m.final, pct: a.firstPct, lev, tpPrice: ap.tp, slPrice: ap.sl, src: 'office' });
     toast(`판정대로 자동 진입했어요 — ${short(sym)} ${m.final === 'long' ? '롱' : '숏'}${S.mode === 'paper' ? ' (모의)' : ''}`);
     await refresh();
@@ -586,13 +604,17 @@ function renderPosBox() {
   if (p) {
     const lp = livePnl(p);
     const cls = lp.upl >= 0 ? 'up' : 'down';
+    const fmAdd = S.settings.auto.follow || 'paper';
+    const autoAdd = fmAdd === 'all' || (fmAdd === 'paper' && S.mode === 'paper');
+    const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd;
     extra = `<div class="pnlcard ${cls}"><div class="pnl-h">손익 현황${S.mode === 'paper' ? ' <span class="tag">모의</span>' : ''}</div>
       <div class="pnl-row">
         <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
         <div><small>넣은 금액</small><b>${usd(p.im)}</b></div>
         <div class="${cls}" id="pnlusdc"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
         <div class="${cls}" id="pboxnow"><small>손익률</small><b id="pnlpct">${signed(lp.roe, 2)}%</b></div>
-      </div></div>`;
+      </div></div>${canAdd ? `<button type="button" class="btn big ${p.side}" data-act="follow">회의 판정(${ago})대로 추가 매수 (${p.side === 'long' ? '롱' : '숏'})</button>
+      <p class="dim small center">증거금 ${ui.pct}% 더 넣고, 익절·손절을 이번 판정(지금 가격 기준, 익절 2 : 손절 1)으로 다시 걸어요</p>` : ''}`;
   } else {
     const t = S.tickers[ui.sym];
     const px = (t && t.last) || m.price;
@@ -674,7 +696,7 @@ function updateRoe() {
   if (!el || !p) return;
   const lp = livePnl(p);
   el.className = `roe-big ${lp.roe >= 0 ? 'up' : 'down'}`;
-  el.innerHTML = `<b>${signed(lp.roe, 2)}%</b><span>${signed(lp.upl)} ${unit()}</span><small>증거금 대비 수익률 · 가격 ${signed(lp.move, 2)}%</small>`;
+  el.innerHTML = `<b>${signed(lp.roe, 2)}%</b><span>${signed(lp.upl)}</span><small>증거금 대비 수익률 · 손익 단위 ${unit()} · 가격 ${signed(lp.move, 2)}%</small>`;
   const m = $('#pmark');
   if (m) m.textContent = fmtPrice(lp.mark);
 }
@@ -812,6 +834,15 @@ async function onTradeClick(e) {
       if (!m || !m.plan) return;
       if (Date.now() - (m.decidedAt || 0) > 30 * 60e3) { toast('30분 넘은 판정이에요 — 회의를 다시 열어주세요', true); return; }
       if (!S.client) { go('keys'); return; }
+      const held = posOf(ui.sym);
+      if (held) {
+        if (held.side !== m.final) { toast('판정과 반대 방향 포지션이에요', true); return; }
+        const ap0 = anchorPlan(m);
+        if (await confirmSheet(`${short(ui.sym)} 판정대로 추가 매수`, [`증거금: 사용 가능 잔고의 ${ui.pct}%를 더 넣어요(배율 ${held.lev}배 그대로)`, `익절 ${fmtPrice(ap0.tp)} · 손절 ${fmtPrice(ap0.sl)}로 다시 걸어요(이번 판정 · 지금 가격 기준)`, S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요.' : '실전 바이비트 계정에서 실제 돈으로 체결돼요.'], '추가 매수')) {
+          guard(() => addByVerdict(ui.sym, m, ui.pct), '판정대로 추가 매수했어요');
+        }
+        break;
+      }
       const ok = await confirmSheet(`${short(ui.sym)} 판정대로 ${m.final === 'long' ? '롱' : '숏'} 진입`, [
         `증거금: 사용 가능 잔고의 ${ui.pct}% · ${ui.lev}배`,
         `손절 ${fmtPrice(anchorPlan(m).sl)} · 목표 ${fmtPrice(anchorPlan(m).tp)} (판정 거리 그대로, 지금 가격 기준)`,
