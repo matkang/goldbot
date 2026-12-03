@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -895,7 +895,7 @@ const RENDER = {
         ${num('f-slpct', '손절', a.slPct || 0, 0, 99, 1, '% 손실')}
         <p class="dim small">손절 0 = 안 씀(아래 자동 손절만). 둘 다 켜면 더 빨리 끊는 쪽을 써요. 물타기로 평단이 바뀌면 손절도 다시 계산해요.</p>
         ${num('f-trades', '최대 매매', a.maxTrades, 1, 200, 1, '회')}
-        ${num('f-hours', '실행 시간', a.hours, 1, 72, 1, '시간')}
+        ${num('f-hours', '실행 시간', a.hours, 1, 720, 1, '시간')}
         <label class="field sw"><span>추세 반대(약한) 신호 건너뛰기</span><input type="checkbox" id="f-weak" ${a.skipWeak ? 'checked' : ''}></label>
       </section>
       <section class="card"><div class="card-h"><b>추가 진입 (물타기)</b></div>
@@ -970,7 +970,7 @@ const RENDER = {
         S.settings = {
           auto: {
             ...a, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
-            maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
+            maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
           },
@@ -1393,9 +1393,10 @@ async function applyVariant(i) {
   if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${TF_NAME[tf]}으로 바꿔요(백테스트와 같게).`);
   if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 프로 모드(날씨별 배율)는 꺼요.');
   if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
+  if (S.settings.auto.source === 'office') lines.push('진입 신호를 회의 판정에서 지표 신호로 바꿔요(백테스트와 같게).');
   lines.push('과거에 좋았다고 앞으로도 좋다는 보장은 없어요.');
   if (!(await confirmSheet('이 설정 쓰기', lines, '적용'))) return;
-  S.settings = { ...S.settings, auto: { ...v.cfg, tf }, pro: v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro };
+  S.settings = { ...S.settings, auto: { ...v.cfg, tf, source: 'rule' }, /* 백테스트는 지표 신호 기준 */ pro: v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro };
   await saveSettings();
   toast('오토 설정을 바꿨어요');
   RENDER.backtest();
