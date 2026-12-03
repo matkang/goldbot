@@ -323,14 +323,14 @@ export function variants(base) {
   const dca2 = base.dca.map((d) => (d.stage > 2 ? { ...d, sizePct: 0 } : d));
   return [
     { name: '지금 설정', cfg: base },
-    { name: '배율 10배', cfg: { ...base, lev: 10 } },
+    { name: '배율 10배', noPro: true, cfg: { ...base, lev: 10 } },
     { name: '손절 50% 추가', cfg: { ...base, slPct: 50 } },
     { name: '물타기 없음', cfg: { ...base, dca: noDca } },
     { name: '물타기 2차까지', cfg: { ...base, dca: dca2 } },
     { name: '약한 신호 제외', cfg: { ...base, skipWeak: true } },
     { name: '익절 20%', cfg: { ...base, tpPct: 20 } },
-    { name: '넓은 목표 10배', desc: '10배 · 익절 30% · 손절 20% (가격 3% / 2%) · 물타기 없음', cfg: { ...base, lev: 10, tpPct: 30, slPct: 20, dca: noDca } },
-    { name: '넓은 목표 5배', desc: '5배 · 익절 15% · 손절 10% (가격 3% / 2%) · 물타기 없음 · 약한 신호 제외', cfg: { ...base, lev: 5, tpPct: 15, slPct: 10, dca: noDca, skipWeak: true } },
-    { name: '안전 조합', desc: '10배 · 익절 15% · 손절 40% · 물타기 2차까지 · 약한 신호 제외', cfg: { ...base, lev: 10, tpPct: 15, slPct: 40, dca: dca2, skipWeak: true } },
+    { name: '넓은 목표 10배', noPro: true, desc: '10배 · 익절 30% · 손절 20% (가격 3% / 2%) · 물타기 없음', cfg: { ...base, lev: 10, tpPct: 30, slPct: 20, dca: noDca } },
+    { name: '넓은 목표 5배', noPro: true, desc: '5배 · 익절 15% · 손절 10% (가격 3% / 2%) · 물타기 없음 · 약한 신호 제외', cfg: { ...base, lev: 5, tpPct: 15, slPct: 10, dca: noDca, skipWeak: true } },
+    { name: '안전 조합', noPro: true, desc: '10배 · 익절 15% · 손절 40% · 물타기 2차까지 · 약한 신호 제외', cfg: { ...base, lev: 10, tpPct: 15, slPct: 40, dca: dca2, skipWeak: true } },
   ];
 }

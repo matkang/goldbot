@@ -11,7 +11,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1254,11 +1254,12 @@ async function runBacktest(compare) {
     const fine = await btFine(B.syms, B.tf);
     for (const [i, v] of list.entries()) {
       btProg(`시뮬레이션 ${i + 1}/${list.length} — ${v.name}`); await tick0();
-      let r = bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf, fine });
+      const pro = v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro; // 배율을 정한 설정은 프로 모드(날씨별 배율)를 끄고 돌림
+      let r = bt.simulate(data, v.cfg, pro, { start: B.start, tf: B.tf, fine });
       // 한 봉 안에서 익절·손절이 겹친 봉은 1분봉을 받아 실제 순서로 다시 계산(경로가 바뀌면 새 겹침이 생겨 몇 번 반복)
       for (let pass = 0; pass < 6 && r.ambig.length; pass += 1) {
         await btFetchFine(r.ambig, B.tf, fine, `${v.name} · `);
-        r = bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf, fine });
+        r = bt.simulate(data, v.cfg, pro, { start: B.start, tf: B.tf, fine });
       }
       runs.push({ ...v, r });
     }
@@ -1298,6 +1299,7 @@ function renderBtOut() {
   const curTf = S.settings.auto.tf || '5';
   html += `<section class="card" id="bt-detail"><div class="card-h"><b>${esc(x.name)}</b><span class="tag">${TF_NAME[V.tf]} · ${V.days >= 365 ? `${V.days / 365}년` : `${V.days / 30}개월`}</span></div>
     ${x.desc ? `<p class="dim small">${esc(x.desc)}</p>` : ''}
+    ${x.name === '지금 설정' ? `<p class="dim small">${S.settings.pro.on ? '프로 모드(날씨별 배율)' : `${x.cfg.lev}배`} · 1차 ${x.cfg.firstPct}% · 익절 ${x.cfg.tpPct}% · 손절 ${x.cfg.slPct > 0 ? `${x.cfg.slPct}%` : '없음'}${x.cfg.skipWeak ? ' · 약한 신호 제외' : ''}</p>` : ''}
     ${r.broke ? '<p class="warn">잔고가 거의 0이 돼서 중간에 멈췄어요.</p>' : ''}
     <div class="stat3 bt4"><div><small>수익률</small>${pc(r.ret)}</div><div><small>승률</small><b>${r.rate.toFixed(1)}%</b></div><div><small>최대 낙폭</small><b class="down">-${(r.mdd * 100).toFixed(1)}%</b></div><div><small>거래</small><b>${r.n}회</b></div></div>
     <canvas id="bt-curve" class="bt-curve"></canvas>
@@ -1364,11 +1366,12 @@ async function applyVariant(i) {
   const tf = V.tf === '60' ? (S.settings.auto.tf || '5') : V.tf;
   const lines = [`'${v.name}' 설정을 오토 모드에 넣어요.`];
   if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${tf}분봉으로 바꿔요(백테스트와 같게).`);
+  if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 프로 모드(날씨별 배율)는 꺼요.');
   if (V.tf === '60') lines.push('오토 모드는 1시간봉을 지원하지 않아 봉은 그대로 둬요.');
   if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
   lines.push('과거에 좋았다고 앞으로도 좋다는 보장은 없어요.');
   if (!(await confirmSheet('이 설정 쓰기', lines, '적용'))) return;
-  S.settings = { ...S.settings, auto: { ...v.cfg, tf } };
+  S.settings = { ...S.settings, auto: { ...v.cfg, tf }, pro: v.noPro ? { ...S.settings.pro, on: false } : S.settings.pro };
   await saveSettings();
   toast('오토 설정을 바꿨어요');
   RENDER.backtest();
