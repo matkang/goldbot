@@ -54,11 +54,11 @@ async function runAlert(uid: string, n: any, run: any, logs: any[], settings: an
     const how = src === 'rule' ? `규칙 ${TFN[a.tf || '5']}봉` : src === 'office' ? `회의 ${TFN[a.tf || '5']}마다` : `규칙 ${TFN[a.tf || '5']}봉 + 회의 ${TFN[a.officeTf || '15']}마다`;
     const hours = Math.round(((Number(run.until) || 0) - (Number(run.startedAt) || 0)) / 3600e3);
     const add = (a.addMax ?? 3) > 0 ? ` · 같은 방향 추가 매수 최대 ${a.addMax ?? 3}회(${a.addGapMin ?? 15}분 간격)` : '';
-    await tgSend(n, `▶ 오토 모드 시작 — ${(run.symbols || []).map(short).join('·')} · ${how} · 최대 ${run.maxTrades}회 · ${hours}시간${add}`);
+    await tgSend(n, `▶ ${run.env === 'live' ? '[실전] ' : '[모의] '}오토 모드 시작 — ${(run.symbols || []).map(short).join('·')} · ${how} · 최대 ${run.maxTrades}회 · ${hours}시간${add}`);
   } else {
     if (o.close === false) return;
     const why = ((logs || []).find((l: any) => /오토 모드 멈춤/.test(l.text)) || {}).text || '오토 모드 멈춤';
-    await tgSend(n, `⏹ ${why}`);
+    await tgSend(n, `⏹ ${run && run.env === 'live' ? '[실전] ' : ''}${why}`);
   }
 }
 
@@ -69,10 +69,11 @@ async function dailySummary(uid: string, n: any, st: any, run: any) {
   if (hourKst < 9 || n.last_daily === today) return;
   const ystart = Date.parse(`${kstDay(now - 86400e3)}T00:00:00+09:00`);
   const yend = ystart + 86400e3;
-  const rows = await rest(`/rest/v1/trades?user_id=eq.${uid}&mode=eq.paper&at=gte.${ystart}&at=lt.${yend}&select=pnl`);
-  const cnt = rows.length; const wins = rows.filter((r: any) => r.pnl > 0).length; const pnl = rows.reduce((s: number, r: any) => s + Number(r.pnl), 0);
+  const rows = await rest(`/rest/v1/trades?user_id=eq.${uid}&at=gte.${ystart}&at=lt.${yend}&select=pnl,mode`);
+  const line = (rs: any[]) => { const c = rs.length; const w = rs.filter((r: any) => r.pnl > 0).length; const p = rs.reduce((s: number, r: any) => s + Number(r.pnl), 0); return `거래 ${c}회${c ? ` · 승 ${w} 패 ${c - w} (${Math.round((w / c) * 100)}%)` : ''} · 손익 ${sgn(p)} USDT`; };
+  const pr = rows.filter((r: any) => r.mode === 'paper'); const lr = rows.filter((r: any) => r.mode === 'live');
   const pos = st && st.pos ? Object.keys(st.pos).length : 0;
-  await tgSend(n, `📊 어제(${kstDay(ystart).slice(5).replace('-', '/')}) 모의 성적\n거래 ${cnt}회${cnt ? ` · 승 ${wins} 패 ${cnt - wins} (${Math.round((wins / cnt) * 100)}%)` : ''} · 손익 ${sgn(pnl)} USDT\n잔고 ${fmtN(st ? st.balance : 0)} USDT · 열린 포지션 ${pos}개 · 오토 ${run && run.on ? '켜짐' : '꺼짐'}`);
+  await tgSend(n, `📊 어제(${kstDay(ystart).slice(5).replace('-', '/')}) 성적\n[모의] ${line(pr)}\n잔고 ${fmtN(st ? st.balance : 0)} USDT · 열린 포지션 ${pos}개 · 오토 ${run && run.on && (run.env || 'paper') === 'paper' ? '켜짐' : '꺼짐'}${lr.length ? `\n[실전] ${line(lr)}` : ''}`);
   await putNotify(uid, { last_daily: today });
 }
 
@@ -223,6 +224,18 @@ async function actHandler(req: Request) {
         const n = await getNotify(uid);
         if (!n || !n.tg_chat) throw new Error('텔레그램이 연결돼 있지 않아요');
         await tgSend(n, '🔔 바이트데스크 알림 시험이에요');
+      } else if (o.op === 'tgEvent' && typeof o.key === 'string' && typeof o.text === 'string') {
+        // 실전 진입·종료(기기가 알아챔) → 텔레그램. 여러 기기가 같은 걸 보내도 한 번만
+        const n = await getNotify(uid);
+        if (n && n.tg_chat) {
+          const op = n.opts || {};
+          const allow = o.kind === 'open' ? op.open !== false : op.close !== false;
+          const sent: string[] = Array.isArray(n.sent) ? n.sent : [];
+          if (allow && !sent.includes(o.key)) {
+            await putNotify(uid, { sent: [...sent, o.key].slice(-200) });
+            await tgSend(n, o.text.slice(0, 600));
+          }
+        }
       } else if (o.op === 'tgStatus') {
         const n = await getNotify(uid);
         tgOut.tg = n && n.tg_chat ? { on: true, bot: n.bot, opts: n.opts } : { on: false };

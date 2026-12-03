@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.6.1';
+const VERSION = '2.7.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -37,6 +37,9 @@ let officeView = null;
 const tfCache = {};
 // 주문 칸 기본값(배율·비중·익절)과 차트 지표 표시는 기기 연동으로 같이 씀
 function savePrefs() { store.set('prefs', { lev: ui.lev, pct: ui.pct, tp: ui.tp, sl: ui.sl, ind: ui.ind, passed: ui.passed }).catch(() => {}); }
+// 이 기기 이름표(실전 오토를 어느 기기가 돌리는지 구분)
+const DEVICE_ID = (() => { let id = store.lsGet('deviceId', null); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)); store.lsSet('deviceId', id); } return id; })();
+const DEVICE_NAME = (() => { const u = navigator.userAgent || ''; if (/iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return '아이패드'; if (/iPhone/.test(u)) return '아이폰'; if (/Android/.test(u)) return '안드로이드'; return '컴퓨터'; })();
 const isPassed = (sym, m) => !!(m && ui.passed && ui.passed[sym] === m.decidedAt);
 ui.tf = store.lsGet('tf', '5');
 ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
@@ -67,6 +70,15 @@ async function onPosClosed(list, whileAway) {
     return `${short(x.sym)} ${side} ${x.full ? '포지션이 닫혔어요' : '일부가 닫혔어요'}${reason ? ` · ${reason}` : ''}${pnl}`;
   });
   lines.forEach((l) => log('close', null, `[알림] ${l}`));
+  // 실전은 서버가 모르니 이 기기가 텔레그램으로 보내 달라고 부탁(여러 기기가 보내도 서버가 한 번만) + 끝난 거래를 서버 기록에
+  if (S.mode === 'live' && cloud.enabled()) {
+    if (hist.length) cloud.command([{ op: 'trades', mode: 'live', items: hist.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]).catch(() => {});
+    list.forEach((x, i) => {
+      const h = pick(x);
+      const icon = h && h.reason === '청산' ? '💥' : h ? (h.pnl >= 0 ? '🟢' : '🔴') : '🔔';
+      cloud.command([{ op: 'tgEvent', kind: 'close', key: `close|${x.sym}|${h ? h.at : x.o.openedAt}|${x.full ? 'f' : x.o.size}`, text: `${icon} [실전] ${lines[i]}` }]).catch(() => {});
+    });
+  }
   sfx.play(liq ? 'liq' : sum >= 0 ? 'win' : 'loss');
   const title = whileAway ? '앱이 꺼져 있는 동안 포지션이 닫혔어요' : '포지션이 닫혔어요';
   // '오토 모드를 켰어요'처럼 아래쪽 알림으로(직접 닫은 건 짧게, 나머진 6초)
@@ -86,6 +98,9 @@ async function onPosOpened(list, whileAway) {
     return `${short(x.sym)} ${side} ${x.add ? '추가 진입' : '진입'} · ${p.lev}배 · 증거금 ${money(p.im || (p.size * p.avg) / p.lev)} ${unit()} · ${SRC[src] || '수동'}`;
   });
   lines.forEach((l) => log('open', null, `[알림] ${l}`));
+  if (S.mode === 'live' && cloud.enabled()) {
+    list.forEach((x, i) => cloud.command([{ op: 'tgEvent', kind: 'open', key: `open|${x.sym}|${x.n.openedAt}|${x.n.size}`, text: `${x.add ? '➕' : '🔔'} [실전] ${lines[i]}` }]).catch(() => {}));
+  }
   const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
   toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
   sfx.play('open');
@@ -807,7 +822,9 @@ function renderAuto() {
   if (run) {
     const left = Math.max(0, S.run.until - Date.now());
     const trades = Object.entries(S.run.trades || {});
+    const elsewhere = S.run.env === 'live' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
+      ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' ? '<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>' : ''}
       <p class="dim">${S.run.count + trades.length}/${S.run.maxTrades}회(끝남 ${S.run.count} · 진행 ${trades.length}) · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">${autoSummary(a)}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
@@ -1946,10 +1963,12 @@ async function boot() {
     canLead: () => !(remoteMode === 'live' && !S.key),
   });
   applyRole();
+  engine.setDevice(DEVICE_ID, DEVICE_NAME);
   engine.init({
     refresh,
     meetingFor,
     officePlan: anchorPlan,
+    pull: () => (cloud.enabled() ? cloud.pull() : null),
     barsFor: async (sym, tf) => {
       const ms = bt.TF_MS[tf];
       const bars = await S.market.klines(sym, tf, tf === '60' ? 1000 : 400); // 1시간 흐름은 EMA200이 백테스트와 맞도록 길게

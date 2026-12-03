@@ -14,6 +14,35 @@ const chains = {};
 let timer = null;
 let active = true; // 기기 연동에서 '보기 기기'면 false — 판단·주문을 하지 않음
 
+// ── 실전 오토는 한 기기만: 켠 기기(run.device)가 1분마다 살아 있다는 표시(run.hb)를 남기고,
+//    다른 기기는 보기만 하다가 3분 넘게 소식이 없으면 이어받음(서버에서 최신 상태를 먼저 받아 확인)
+let deviceId = null;
+let deviceName = '';
+let pullFn = null;
+const STALE = 180e3;
+const BEAT = 60e3;
+export function setDevice(id, name = '') { deviceId = id; deviceName = name; }
+export const deviceInfo = () => ({ id: deviceId, name: deviceName });
+const liveRun = () => !!(deviceId && S.run && S.run.on && S.run.env === 'live');
+// 이 기기가 지금 실전 오토를 돌리는 기기인지(모의·서버는 항상 true)
+export function mine() {
+  if (!liveRun()) return true;
+  if (!S.run.device) return true;
+  return S.run.device === deviceId && Date.now() - (S.run.hb || 0) <= STALE;
+}
+async function claim() {
+  if (!liveRun() || mine()) return mine();
+  // 내가 잠들어 있었거나 다른 기기가 조용함 → 서버 최신 상태부터 확인
+  if (pullFn) { try { await pullFn(); } catch { /* 못 받으면 아래 판단 그대로 */ } }
+  if (!liveRun()) return false;
+  if (S.run.device && S.run.device !== deviceId && Date.now() - (S.run.hb || 0) <= STALE) return false;
+  const other = S.run.device && S.run.device !== deviceId;
+  S.run.device = deviceId; S.run.deviceName = deviceName; S.run.hb = Date.now();
+  await saveRun();
+  if (other) log('info', null, `실전 오토를 돌리던 기기가 3분 넘게 소식이 없어 이 기기(${deviceName || '이 기기'})가 이어서 돌려요`);
+  return true;
+}
+
 // 작동 기기가 되거나(true) 보기 기기가 될 때(false)
 export function setActive(on) {
   if (active === on) return;
@@ -28,8 +57,9 @@ export function setActive(on) {
 }
 export const isActive = () => active;
 
-export function init({ refresh, meetingFor, barsFor, officePlan }, autoResume = true) {
+export function init({ refresh, meetingFor, barsFor, officePlan, pull }, autoResume = true) {
   refreshFn = refresh;
+  pullFn = pull || null;
   planFn = officePlan || null;
   barsFn = barsFor || null;
   meetingFn = meetingFor || null;
@@ -92,6 +122,7 @@ export async function start(opts) {
     count: 0,
     trades: carried, // sym → { side, stage, openedAt, lastAddAt }
     env: S.client.env,
+    ...(deviceId ? { device: deviceId, deviceName, hb: Date.now() } : {}),
   };
   // 이미 열려 있는 포지션은 내 매매가 아님 — 건드리지 않음
   await saveRun();
@@ -102,8 +133,9 @@ export async function start(opts) {
 
 async function resume() {
   if (!active) return;
-  if (!S.client || (S.run.env && S.run.env !== S.client.env)) { await stop('모의/실전이 바뀌어 멈춤'); return; }
+  if (!S.client || (S.run.env && S.run.env !== S.client.env)) return; // 다른 모드(예: 서버가 돌리는 모의 오토) — 이 기기 일이 아님
   if (!(await grabLock())) return;
+  if (!(await claim())) { loop(); return; } // 다른 기기가 돌리는 중 — 보기만(15초마다 확인)
   if (Date.now() > S.run.until) { await stop('시간 끝'); return; }
   await keepAwake();
   log('info', null, '오토 모드 이어서 실행');
@@ -132,6 +164,9 @@ function loop() {
 // 15초마다: 끝난 매매 정리, 시간·횟수 끝 확인
 async function watchdog() {
   if (!active || !S.run || !S.run.on) return;
+  if (S.client && S.run.env && S.run.env !== S.client.env) return;
+  if (!(await claim())) { emit('run'); return; }
+  if (liveRun() && Date.now() - (S.run.hb || 0) > BEAT) { S.run.hb = Date.now(); await saveRun(); }
   oneMinuteMeetings();
   try { await refreshFn(); } catch { /* 다음에 */ }
   for (const sym of Object.keys(S.run.trades)) {
@@ -213,7 +248,8 @@ export function tickerArrived(sym) {
 }
 
 async function step(sym, due = ['rule', 'office']) {
-  if (!S.run.on) return;
+  if (!S.run || !S.run.on || !mine()) return;
+  if (S.client && S.run.env && S.run.env !== S.client.env) return;
   const tk0 = S.tickers[sym];
   if (!tk0 || !tk0.last) { waitTick.add(sym); return; }
   const cfg = S.settings.auto;
