@@ -1,4 +1,4 @@
-import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl, srcOf } from './state.js';
+import { S, on, emit, loadSaved, saveSettings, log, posOf, unit, modeName, livePnl, srcOf, saveMeet } from './state.js';
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
@@ -6,12 +6,12 @@ import * as paper from './paper.js';
 import * as sync from './sync.js';
 import * as bt from './backtest.js';
 import * as act from './actions.js';
-import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, RULES } from './strategy.js';
+import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.9.1';
+const VERSION = '1.9.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -23,12 +23,15 @@ const ui = {
   lev: store.lsGet('lev', 20),
   pct: store.lsGet('pct', 10),
   tp: store.lsGet('tp', 10),
+  sl: store.lsGet('sl', 0),
   mode: 'office', // 앱을 열면 항상 사무실부터
   busy: false,
 };
 let chart = null;
 let officeView = null;
 const tfCache = {};
+// 주문 칸 기본값(배율·비중·익절)과 차트 지표 표시는 기기 연동으로 같이 씀
+function savePrefs() { store.set('prefs', { lev: ui.lev, pct: ui.pct, tp: ui.tp, sl: ui.sl, ind: ui.ind }).catch(() => {}); }
 ui.tf = store.lsGet('tf', '5');
 ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
 let pub = null;
@@ -303,7 +306,9 @@ async function meetingData(sym) {
   return { b5: S.bars[sym], b15, b60, oi, ratio, fng, ticker: S.tickers[sym] || {} };
 }
 async function meetingFor(sym) {
-  return meeting(sym, await meetingData(sym), S.settings.auto);
+  const m = await meeting(sym, await meetingData(sym), S.settings.auto);
+  if (m) await saveMeet(m); // 오토 회의도 판정 보드·콘솔에 남기고 다른 기기와 같이 봄
+  return m;
 }
 
 // 판정의 손절·목표를 '지금 가격' 기준으로 다시 맞춤(같은 % 거리 유지). 판정 뒤 가격이 움직여도 진입 가능
@@ -396,7 +401,7 @@ function renderTrade() {
       const b = e.target.closest('[data-ind]');
       if (!b) return;
       ui.ind = { ...ui.ind, [b.dataset.ind]: !ui.ind[b.dataset.ind] };
-      store.lsSet('ind', ui.ind);
+      store.lsSet('ind', ui.ind); savePrefs();
       $('#chartbox').classList.toggle('tall', !!ui.ind.rsi);
       renderTools(); drawChart();
     };
@@ -482,12 +487,15 @@ function renderPosBox() {
   const vm = $('#verdictmini');
   if (!vm) return;
   const p = posOf(ui.sym);
-  const m = officeView && officeView.lastMeeting(ui.sym);
+  const m = S.meets[ui.sym] || null;
   let d = null;
   if (p) d = { label: `내 포지션 · ${p.lev}배`, side: p.side, entry: p.avg, sl: p.sl, tp: p.tp };
-  else if (m && m.plan) d = { label: '회의 판정 · 아직 진입 안 함', side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
-  else if (m) {
-    vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정 · ${esc(m.summary)}</span></div></div>`;
+  const age = m ? Date.now() - (m.decidedAt || 0) : 0;
+  const ago = m ? (age < 60e3 ? '방금' : age < 3600e3 ? `${Math.floor(age / 60e3)}분 전` : `${Math.floor(age / 3600e3)}시간 전`) : '';
+  const stale = age > 30 * 60e3; // 30분 넘은 판정으로는 진입 버튼을 안 보임
+  if (!p && m && m.plan) d = { label: `회의 판정(${ago}) · 아직 진입 안 함`, side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
+  else if (!p && m) {
+    vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정(${ago}) · ${esc(m.summary)}</span></div></div>`;
     return;
   }
   if (!d) { vm.innerHTML = ''; return; }
@@ -510,7 +518,7 @@ function renderPosBox() {
     d.mv = mv;
     const fm = S.settings.auto.follow || 'paper';
     const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
-    extra = autoOn ? '' : `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
+    extra = autoOn ? '' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
       <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 % 거리 그대로 지금 가격 기준으로 걸려요</p>`;
     if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
@@ -534,7 +542,7 @@ function livePosBox() {
     const card = document.querySelector('.pnlcard'); if (card) card.className = `pnlcard ${cls}`;
     return;
   }
-  const m = officeView && officeView.lastMeeting(ui.sym);
+  const m = S.meets[ui.sym] || null;
   if (!p && m && m.plan && $('#pbmv')) {
     const t = S.tickers[ui.sym];
     const px = (t && t.last) || m.price;
@@ -574,7 +582,7 @@ async function drawChart() {
     } catch { bars = []; }
     if (sym !== ui.sym) return;
   }
-  const m = officeView && officeView.lastMeeting(sym);
+  const m = S.meets[sym] || null;
   chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan ? m.plan : null });
 }
 
@@ -627,6 +635,8 @@ function renderOrder() {
     <div class="chips">${[5, 10, 13, 20, 33, 50].map((v) => `<button type="button" class="chip ${ui.pct === v ? 'on' : ''}" data-act="pct" data-v="${v}">${v}%</button>`).join('')}</div>
     <div class="lbl">익절 (증거금 대비 수익률)</div>
     <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
+    <div class="lbl">손절 (증거금 대비 손실률)</div>
+    <div class="chips">${[5, 10, 20, 30, 50].map((v) => `<button type="button" class="chip ${ui.sl === v ? 'on' : ''}" data-act="slp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${!ui.sl ? 'on' : ''}" data-act="slp" data-v="0">없음</button></div>
     <div class="preview" id="preview">…</div>
     <button type="button" class="btn big ${ui.side}" data-act="order">${S.client ? `${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 시장가 주문${S.mode === 'paper' ? ' (모의)' : ''}` : '키 연결하고 주문하기'}</button>
   </section>`;
@@ -640,9 +650,10 @@ async function updatePreview() {
     const p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev });
     if (ui.lev > p.inst.maxLev) { ui.lev = p.inst.maxLev; }
     const tp = ui.tp ? tpPrice(p.px, ui.side, Math.min(ui.lev, p.inst.maxLev), ui.tp) : 0;
+    const sl = ui.sl ? fixedSlPrice(p.px, ui.side, Math.min(ui.lev, p.inst.maxLev), ui.sl) : 0;
     el.textContent = p.tooSmall
       ? `잔고가 적어요 — 최소 수량 ${p.minQty}개 (증거금 약 ${money(p.minQty * p.px / ui.lev)} ${unit()})`
-      : `증거금 ${money(p.margin)} ${unit()} × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} ${unit()} (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''} · 최대 ${p.inst.maxLev}배`;
+      : `증거금 ${money(p.margin)} ${unit()} × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} ${unit()} (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''}${sl ? ` · 손절 ${fmtPrice(sl)}` : ''} · 최대 ${p.inst.maxLev}배`;
   } catch (e) {
     el.textContent = bybit.explain(e);
   }
@@ -682,7 +693,7 @@ function renderOthers() {
 function onTradeInput(e) {
   if (e.target.id === 'levr') {
     ui.lev = Number(e.target.value);
-    store.lsSet('lev', ui.lev);
+    store.lsSet('lev', ui.lev); savePrefs();
     $('#levv').textContent = `${ui.lev}배`;
     clearTimeout(onTradeInput.h);
     onTradeInput.h = setTimeout(updatePreview, 200);
@@ -697,8 +708,9 @@ async function onTradeClick(e) {
   const v = Number(b.dataset.v);
   switch (b.dataset.act) {
     case 'side': ui.side = b.dataset.v; renderOrder(); break;
-    case 'pct': ui.pct = v; store.lsSet('pct', v); renderOrder(); break;
-    case 'tpp': ui.tp = v; store.lsSet('tp', v); renderOrder(); break;
+    case 'pct': ui.pct = v; store.lsSet('pct', v); savePrefs(); renderOrder(); break;
+    case 'tpp': ui.tp = v; store.lsSet('tp', v); savePrefs(); renderOrder(); break;
+    case 'slp': ui.sl = v; store.lsSet('sl', v); savePrefs(); renderOrder(); break;
     case 'order': {
       if (!S.client) { go('keys'); return; }
       let p;
@@ -707,14 +719,16 @@ async function onTradeClick(e) {
         `증거금 ${money(p.margin)} ${unit()} · ${Math.min(ui.lev, p.inst.maxLev)}배`,
         `포지션 크기 약 ${money(p.notional)} ${unit()}`,
         ui.tp ? `익절: 증거금 대비 +${ui.tp}%` : '익절 없음',
+        ui.sl ? `손절: 증거금 대비 -${ui.sl}%` : '손절 없음',
         S.mode === 'paper' ? '모의 투자 — 실제 돈은 쓰지 않아요. 지금 시세로 바로 체결돼요.' : '실전 바이비트 계정에서 실제 돈으로 바로 체결돼요.',
       ], '주문하기');
-      if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp }), '주문했어요');
+      if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp, slPct: ui.sl }), '주문했어요');
       break;
     }
     case 'follow': {
-      const m = officeView && officeView.lastMeeting(ui.sym);
+      const m = S.meets[ui.sym] || null;
       if (!m || !m.plan) return;
+      if (Date.now() - (m.decidedAt || 0) > 30 * 60e3) { toast('30분 넘은 판정이에요 — 회의를 다시 열어주세요', true); return; }
       if (!S.client) { go('keys'); return; }
       const ok = await confirmSheet(`${short(ui.sym)} 판정대로 ${m.final === 'long' ? '롱' : '숏'} 진입`, [
         `증거금: 사용 가능 잔고의 ${ui.pct}% · ${ui.lev}배`,
@@ -1185,7 +1199,7 @@ function registerSW() {
       const t = $('#update-toast');
       t.hidden = false;
       $('#update-apply').onclick = () => {
-        if (S.run && S.run.on) { toast('오토 모드 중에는 업데이트를 미뤄요', true); return; }
+        if (S.run && S.run.on) log('info', null, '업데이트로 다시 불러옴 — 오토 모드는 이어서 실행돼요');
         w.postMessage('skip');
       };
     };
@@ -1420,13 +1434,21 @@ async function onRemote(d) {
   S.run = data.run || null;
   S.logs = data.logs || [];
   S.tags = data.tags || [];
+  S.meets = data.meets || {};
+  if (data.prefs) {
+    const p = data.prefs;
+    Object.assign(ui, { lev: p.lev ?? ui.lev, pct: p.pct ?? ui.pct, tp: p.tp ?? ui.tp, sl: p.sl ?? ui.sl, ind: p.ind || ui.ind });
+    ['lev', 'pct', 'tp', 'sl', 'ind'].forEach((k) => store.lsSet(k, ui[k]));
+  }
   if (data.paper) paper.adopt(data.paper);
   remoteMode = d.mode || null;
   if (d.mode && d.mode !== S.mode && !(d.mode === 'live' && !S.key)) {
     S.mode = d.mode; store.lsSet('tradeMode', S.mode);
     await applyMode();
   } else await refresh();
-  emit('settings'); emit('run'); emit('log');
+  emit('settings'); emit('run'); emit('log'); emit('meets');
+  const typing = document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName);
+  if (!typing && !$('#panel-trade').hidden) renderTrade();
   if (['history', 'paper'].includes(location.hash.slice(1))) route();
 }
 

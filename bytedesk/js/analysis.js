@@ -124,7 +124,8 @@ function scalpPlan(b15, bias, livePx) {
   else if (side === 'long') sl = Math.min(price - a15 * 0.8, lo - a15 * 0.2);
   const dist = sl ? clamp(Math.abs(sl - price), a15 * 0.8, a15 * 2.5) : 0;
   if (sl) sl = side === 'short' ? price + dist : price - dist;
-  const tp = side === 'short' ? price - dist : side === 'long' ? price + dist : 0;
+  // 목표는 손절 거리의 2배(익절 2 : 손절 1)
+  const tp = side === 'short' ? price - dist * 2 : side === 'long' ? price + dist * 2 : 0;
   const where = pos > 0.8 ? '박스 상단 근처' : pos < 0.2 ? '박스 하단 근처' : '박스 안쪽';
   return {
     side, price, sl, tp, a15, hi, lo, dev,

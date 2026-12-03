@@ -1,5 +1,5 @@
 // 사무실 탭 화면: 픽셀 사무실 + 회의(분석) 재생 + 판정 카드 + 회의 콘솔 + 신호 결과 + 시세 띠
-import { S, log, posOf, unit, livePnl } from './state.js';
+import { S, log, posOf, unit, livePnl, saveMeet } from './state.js';
 import { createOffice, STAFF, TEAMS, portrait } from './office.js';
 import { meeting } from './analysis.js';
 import { COINS, short, staffLines } from './strategy.js';
@@ -39,7 +39,15 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
   let filter = 'all';
   let feed = [];          // 회의 발언 {t, id, tag, text, section}
   let running = false;
-  const lastMeeting = {};
+  queueMicrotask(() => { feedFromMeets(); });
+  const lastMeeting = new Proxy({}, { get: (_, k) => S.meets[k], set: () => true }); // 회의 결과는 S.meets(저장·기기 연동)
+  // 저장된 회의 결과로 콘솔 발언 다시 채움
+  function feedFromMeets() {
+    if (running) return;
+    feed = [];
+    Object.values(S.meets).sort((a, b) => (a.decidedAt || 0) - (b.decidedAt || 0)).forEach((m) => (m.steps || []).forEach((st, i) => feed.push({ t: (m.decidedAt || 0) - m.steps.length + i, ...st })));
+    if (feed.length > 60) feed.splice(0, feed.length - 60);
+  }
 
   root.querySelector('.ptabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-f]');
@@ -302,7 +310,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     office.setFocus(null);
     office.say('chief', `최종 판정: ${m.final === 'flat' ? '관망' : m.final.toUpperCase()}`, 6000);
     if (!silent) office.showStamp(m.final);
-    lastMeeting[sym] = m;
+    await saveMeet(m);
     renderVerdict(m);
     log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
     if (onVerdict) { try { await onVerdict(m); } catch { /* 진입 실패는 onVerdict가 알림 */ } }
@@ -314,6 +322,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
   }
 
   function render() {
+    feedFromMeets();
     renderCoins();
     renderVerdict(lastMeeting[getSym()] || null);
     renderConsole();
@@ -329,6 +338,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       if (what === 'log') { renderConsole(); if (S.logs[0] && ['close', 'sl', 'err'].includes(S.logs[0].kind)) renderResults(); }
       if (what === 'account') { renderCoins(); if (Date.now() - resAt > 30000) renderResults(); }
       if (what === 'mode') { renderCoins(); renderResults(); updateLive(); }
+      if (what === 'meets' && !running) { feedFromMeets(); renderVerdict(lastMeeting[getSym()] || null); renderConsole(); }
     },
     runMeeting,
     lastMeeting: (sym) => lastMeeting[sym],

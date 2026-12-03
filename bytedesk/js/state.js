@@ -19,7 +19,8 @@ export const S = {
   settings: merge(null),
   run: null,          // 오토 모드 실행 상태
   logs: [],
-  tags: [],           // 진입 기록 { sym, at, src: 'rule'|'office'|'manual' } — 결과를 규칙/회의/수동으로 나눠 보려고
+  tags: [],
+  meets: {},          // 코인별 마지막 회의 결과(판정 보드·회의 콘솔) — 기기 연동으로 같이 봄           // 진입 기록 { sym, at, src: 'rule'|'office'|'manual' } — 결과를 규칙/회의/수동으로 나눠 보려고
   wsPub: 'closed',
   wsPriv: 'closed',
   err: null,
@@ -33,6 +34,7 @@ export async function loadSaved() {
   S.run = await store.get('run');
   S.logs = (await store.get('logs')) || [];
   S.tags = (await store.get('tags')) || [];
+  S.meets = (await store.get('meets')) || {};
 }
 export async function saveSettings() { await store.set('settings', S.settings); emit('settings'); }
 export async function saveRun() { await store.set('run', S.run); emit('run'); }
@@ -42,6 +44,20 @@ export async function log(kind, sym, text) {
   if (S.logs.length > 300) S.logs.length = 300;
   emit('log');
   try { await store.set('logs', S.logs); } catch { /* 무시 */ }
+}
+
+// 회의 결과 저장(직접 연 회의·오토 회의 모두) — 다른 기기·다시 열었을 때도 판정 보드가 그대로
+export async function saveMeet(m) {
+  if (!m || !m.sym) return;
+  const keep = {
+    sym: m.sym, at: m.at, price: m.price, decidedAt: m.decidedAt || Date.now(), final: m.final, conf: m.conf, summary: m.summary, plan: m.plan, weather: m.weather,
+    steps: (m.steps || []).map((x) => ({ id: x.id, tag: x.tag, text: x.text, section: x.section })),
+  };
+  let v;
+  try { v = structuredClone({ ...m, steps: keep.steps }); } catch { v = keep; }
+  S.meets = { ...S.meets, [m.sym]: v };
+  emit('meets');
+  try { await store.set('meets', S.meets); } catch { /* 무시 */ }
 }
 
 // 이 진입이 어느 쪽(규칙/회의/수동)인지 남김

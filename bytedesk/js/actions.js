@@ -1,7 +1,7 @@
 // 수동 주문 — 트레이딩 탭 버튼들
 import { S, log, posOf, unit, tagTrade } from './state.js';
 import { roundStep, floorStep } from './bybit.js';
-import { entryPlan, tpPrice, short } from './strategy.js';
+import { entryPlan, tpPrice, fixedSlPrice, short } from './strategy.js';
 
 function need() {
   if (!S.client) throw new Error('먼저 바이비트 키를 연결하세요');
@@ -15,7 +15,7 @@ export async function preview({ sym, pct, lev }) {
   return { inst, px, ...entryPlan({ available, price: px, lev: Math.min(lev, inst.maxLev), pct, inst }) };
 }
 
-export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, slPrice: slAt, src = 'manual' }) {
+export async function openManual({ sym, side, pct, lev, tpPct, slPct, tpPrice: tpAt, slPrice: slAt, src = 'manual' }) {
   need();
   const inst = await S.market.instrument(sym);
   lev = Math.min(lev, inst.maxLev);
@@ -26,7 +26,7 @@ export async function openManual({ sym, side, pct, lev, tpPct, tpPrice: tpAt, sl
   if (posOf(sym) && posOf(sym).side !== side) throw new Error('반대 방향 포지션이 있어요 — 먼저 닫아주세요');
   await S.client.setLeverage(sym, lev);
   const tp = tpAt ? roundStep(tpAt, inst.tick) : (tpPct ? roundStep(tpPrice(px, side, lev, tpPct), inst.tick) : undefined);
-  const sl = slAt ? roundStep(slAt, inst.tick) : undefined;
+  const sl = slAt ? roundStep(slAt, inst.tick) : (slPct ? roundStep(fixedSlPrice(px, side, lev, slPct), inst.tick) : undefined);
   const dir = side === 'long' ? 1 : -1;
   if (tp && (Number(tp) - px) * dir <= 0) throw new Error('지금 가격이 이미 목표가를 넘었어요 — 회의를 다시 열어주세요');
   if (sl && (px - Number(sl)) * dir <= 0) throw new Error('지금 가격이 이미 손절가를 넘었어요 — 회의를 다시 열어주세요');

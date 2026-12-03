@@ -13,7 +13,7 @@ const POLL = 5e3;     // 받아오기 간격
 const BEAT = 20e3;    // 작동 기기가 "살아 있음"을 올리는 간격
 const LEASE = 45e3;   // 이 시간 동안 소식이 없으면(앱이 잠듦) 다른 기기가 이어받음
 const GAP = 2500;     // 올리기 최소 간격(깃허브 제한 보호)
-export const KEYS = ['settings', 'paper', 'run', 'logs', 'tags'];
+export const KEYS = ['settings', 'paper', 'run', 'logs', 'tags', 'meets', 'prefs'];
 
 let cfg = null;       // { token, gistId, dev, name }
 let hooks = { applied: async () => {}, role: () => {}, status: () => {}, mode: () => 'paper', canLead: () => true };
