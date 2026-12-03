@@ -123,6 +123,7 @@ function loop() {
 // 15초마다: 끝난 매매 정리, 시간·횟수 끝 확인
 async function watchdog() {
   if (!active || !S.run || !S.run.on) return;
+  oneMinuteMeetings();
   try { await refreshFn(); } catch { /* 다음에 */ }
   for (const sym of Object.keys(S.run.trades)) {
     if (!posOf(sym)) await serial(sym, () => finish(sym));
@@ -160,7 +161,7 @@ export function onBarClose(sym, barT) {
   serial(sym, () => step(sym, due));
 }
 
-const TFMS = { 5: 300e3, 15: 900e3, 60: 3600e3 };
+const TFMS = { 1: 60e3, 5: 300e3, 15: 900e3, 60: 3600e3 };
 // 이번에 닫힌 5분봉에서 판단할 차례인 쪽: 규칙은 정한 봉, 회의는 회의 봉(둘 다 모드)이 닫힐 때
 function dueSources(barT) {
   const a = S.settings.auto;
@@ -173,6 +174,19 @@ function dueSources(barT) {
 }
 const SRC_NAME = { rule: '규칙', office: '회의' };
 
+// 회의 주기 1분(둘 다 모드): 5분봉을 기다리지 않고 1분마다 코인별로 회의(15초 점검에서 분이 바뀌었을 때만)
+const minuteDone = {};
+function oneMinuteMeetings() {
+  const a = S.settings.auto;
+  if ((a.source || 'rule') !== 'both' || (a.officeTf || '15') !== '1') return;
+  const slot = Math.floor(Date.now() / 60e3);
+  for (const sym of S.run.symbols) {
+    if (minuteDone[sym] === slot) continue;
+    minuteDone[sym] = slot;
+    serial(sym, () => step(sym, ['office']));
+  }
+}
+
 function levFor(sym) {
   const a = S.settings.auto;
   const pro = S.settings.pro;
@@ -181,8 +195,18 @@ function levFor(sym) {
   return a.lev;
 }
 
+const waitTick = new Set(); // 실시간 가격을 아직 못 받아 판단을 미룬 코인
+// 앱을 막 열었을 때(업데이트·복귀) 실시간 가격이 오기 전엔 판단하지 않음 — 예전 봉 종가로 손실을 잘못 계산해 물타기하는 일 방지
+export function tickerArrived(sym) {
+  if (!waitTick.has(sym)) return;
+  waitTick.delete(sym);
+  if (active && S.run && S.run.on && S.run.symbols.includes(sym)) serial(sym, () => step(sym, dueSources(undefined)));
+}
+
 async function step(sym, due = ['rule', 'office']) {
   if (!S.run.on) return;
+  const tk0 = S.tickers[sym];
+  if (!tk0 || !tk0.last) { waitTick.add(sym); return; }
   const cfg = S.settings.auto;
   const tf = cfg.tf || '5';
   const bars = tf !== '5' && barsFn ? await barsFn(sym, tf) : S.bars[sym];

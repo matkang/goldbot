@@ -5,13 +5,14 @@ import * as engine from './engine.js';
 import * as paper from './paper.js';
 import * as sync from './sync.js';
 import * as bt from './backtest.js';
+import * as cw from './closewatch.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.9.4';
+const VERSION = '1.9.6';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -36,6 +37,59 @@ ui.tf = store.lsGet('tf', '5');
 ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
 let pub = null;
 let priv = null;
+
+// ── 포지션 닫힘 알림 ──────────────────────────────────────────
+const REASON_GUESS = (o, exit) => {
+  const near = (a) => a && Math.abs(exit / a - 1) < 0.003;
+  if (near(o.tp)) return '익절';
+  if (near(o.sl)) return '손절';
+  if (near(o.liq)) return '청산';
+  return '';
+};
+async function onPosClosed(list, whileAway) {
+  let hist = [];
+  const find = async () => { try { hist = await S.client.closedPnl(30); } catch { hist = []; } };
+  await find();
+  const pick = (x) => hist.find((h) => h.symbol === x.sym && h.at >= (x.o.openedAt || 0) - 5000);
+  if (list.some((x) => x.full && !pick(x))) { await new Promise((r) => setTimeout(r, 4000)); await find(); } // 실전 기록은 몇 초 늦게 올 수 있음
+  const lines = list.map((x) => {
+    const h = pick(x);
+    const side = x.o.side === 'long' ? '롱' : '숏';
+    const reason = (h && h.reason) || (h ? REASON_GUESS(x.o, h.exit) : '') || (cw.isSelf(x.sym) ? '직접 닫음' : '');
+    const pnl = h ? ` · 손익 ${signed(h.pnl)} ${unit()}${Number.isFinite(h.roe) ? ` (${signed(h.roe, 1)}%)` : ''}` : '';
+    return `${short(x.sym)} ${side} ${x.full ? '포지션이 닫혔어요' : '일부가 닫혔어요'}${reason ? ` · ${reason}` : ''}${pnl}`;
+  });
+  lines.forEach((l) => log('close', null, `[알림] ${l}`));
+  if (list.every((x) => cw.isSelf(x.sym))) { toast(lines.join(' / ')); return; }
+  const title = whileAway ? '앱이 꺼져 있는 동안 포지션이 닫혔어요' : '포지션이 닫혔어요';
+  if (store.lsGet('testNoAlert', 0) === 1) { toast(lines.join(' / ')); return; } // 자동 테스트용
+  showCloseAlert(title, lines);
+  notify(title, lines.join('\n'));
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch { /* 무시 */ }
+}
+function showCloseAlert(title, lines) {
+  const el = $('#closealert');
+  const prev = el.hidden ? [] : [...el.querySelectorAll('.ca-lines p')].map((p) => p.textContent);
+  el.innerHTML = `<div class="sheet-card"><h3></h3><div class="ca-lines sheet-lines"></div><button type="button" class="btn primary big" data-ca="1">확인</button></div>`;
+  $('h3', el).textContent = `🔔 ${title}`;
+  const box = $('.ca-lines', el);
+  [...lines, ...prev].slice(0, 12).forEach((l) => { const p = document.createElement('p'); p.textContent = l; box.appendChild(p); });
+  el.hidden = false;
+  el.onclick = (e) => { if (e.target.closest('[data-ca]') || e.target === el) { el.hidden = true; el.onclick = null; } };
+}
+function notify(title, body) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (swReg && swReg.showNotification) swReg.showNotification(title, { body, icon: './icons/icon-192.png', tag: `close-${Date.now()}` });
+    else new Notification(title, { body });
+  } catch { /* 지원 안 함 */ }
+}
+async function askNotify() {
+  if (!('Notification' in window)) { toast('이 브라우저는 알림을 지원하지 않아요 — 아이폰은 홈 화면에 추가한 앱에서만 돼요', true); return; }
+  const r = await Notification.requestPermission();
+  if (r === 'granted') { toast('알림을 켰어요'); notify('바이트데스크 알림 테스트', '포지션이 닫히면 이렇게 알려드려요'); } else toast('알림이 허용되지 않았어요 — 설정 앱에서 바꿀 수 있어요', true);
+  RENDER.settings();
+}
 
 // ── 공통 UI ───────────────────────────────────────────────────
 function toast(msg, bad = false) {
@@ -92,6 +146,7 @@ async function refresh() {
     S.wallet = w;
     S.positions = p;
     S.err = null;
+    cw.check(onPosClosed);
   } catch (e) {
     S.err = bybit.explain(e);
   }
@@ -150,6 +205,7 @@ function onTicker(sym, d, type) {
   if (d.openInterestValue) t.oiValue = +d.openInterestValue;
   S.tickers[sym] = t;
   if (S.mode === 'paper' && t.last && sync.isLeader()) paper.onPrice(sym, t.last); // 연동 중이면 작동 기기만 체결
+  if (t.last) engine.tickerArrived(sym);
   if (type === 'snapshot' || sym === ui.sym) emitThrottled();
 }
 let tickPending = false;
@@ -199,6 +255,7 @@ async function setMode(mode) {
   if (S.run && S.run.on) { toast('오토 모드를 먼저 멈춰주세요', true); return; }
   if (mode === 'live' && !S.key) { toast('실전은 바이비트 API 키를 먼저 연결해야 해요'); go('keys'); return; }
   S.mode = mode;
+  cw.resetFirst();
   store.lsSet('tradeMode', mode);
   await applyMode();
   if (sync.enabled()) { if (sync.isLeader()) sync.push(); else sync.claim(); }
@@ -747,6 +804,7 @@ async function onTradeClick(e) {
     }
     case 'close': {
       if (await confirmSheet(`${short(ui.sym)} ${v >= 100 ? '전부' : `${v}%`} 닫기`, ['시장가로 바로 닫아요.'], '닫기', true)) {
+        cw.markSelf(ui.sym);
         guard(() => act.closeManual({ sym: ui.sym, pct: v }), '닫았어요');
       }
       break;
@@ -794,6 +852,7 @@ const RENDER = {
       <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
+      <button type="button" data-act="notify"><b>포지션 닫힘 알림</b><span>${'Notification' in window ? (Notification.permission === 'granted' ? '켜짐 · 화면 알림 + 앱 안 알림' : '앱 안 알림만 · 누르면 휴대폰 알림도 켜요') : '앱 안 알림만 · 휴대폰 알림은 홈 화면 앱에서'}</span></button>
       <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
       <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
@@ -802,6 +861,7 @@ const RENDER = {
       const g = e.target.closest('[data-go]');
       if (g) { go(g.dataset.go); return; }
       if (e.target.closest('[data-act="update"]')) { checkUpdate(); return; }
+      if (e.target.closest('[data-act="notify"]')) { askNotify(); return; }
       if (e.target.closest('[data-act="reset"]')) {
         if (await confirmSheet('이 기기 데이터 지우기', ['연결한 키, 설정, 기록을 이 기기에서 지워요. 바이비트 계정의 포지션은 그대로예요.'], '지우기', true)) {
           await engine.stop('데이터 지움');
@@ -887,7 +947,7 @@ const RENDER = {
         <p class="dim">진입 규칙 = 아래 '진입 규칙'·'판단하는 봉'대로(백테스트한 방식). 회의 판정 = 봉이 닫힐 때마다 회의를 열어 롱/숏이면 진입.</p>
         <p class="dim">둘 다 = 규칙은 '판단하는 봉'마다, 회의는 아래 '회의 주기'마다 따로 판단해요. 한 코인엔 포지션이 하나라서 먼저 들어간 쪽이 끝날 때까지 관리해요. 회의로 들어간 매매는 판정의 손절·목표가로 걸고 물타기를 안 해요. 결과는 사무실 '내 거래 결과'에서 규칙/회의로 나눠 보여요.</p>
         <span class="lbl">회의 주기 (둘 다일 때)</span>
-        <div class="seg">${[['5', '5분'], ['15', '15분'], ['60', '1시간']].map(([v, l]) => `<button type="button" data-otf="${v}" class="${(a.officeTf || '15') === v ? 'on' : ''}">${l}</button>`).join('')}</div></section>
+        <div class="seg">${[['1', '1분'], ['5', '5분'], ['15', '15분'], ['60', '1시간']].map(([v, l]) => `<button type="button" data-otf="${v}" class="${(a.officeTf || '15') === v ? 'on' : ''}">${l}</button>`).join('')}</div></section>
       <section class="card"><div class="card-h"><b>회의 시작 → 판정 바로 진입</b></div>
         <div class="seg" id="folseg"><button type="button" data-fol="off" class="${a.follow === 'off' ? 'on' : ''}">끔</button><button type="button" data-fol="paper" class="${(a.follow || 'paper') === 'paper' ? 'on' : ''}">모의만</button><button type="button" data-fol="all" class="${a.follow === 'all' ? 'on' : ''}">모의+실전</button></div>
         <p class="dim">사무실에서 회의 시작을 눌러 LONG/SHORT가 나오면 버튼 없이 바로 진입해요. 증거금 = 1차 증거금(%) · 배율 = 위 배율, 손절·목표 = 판정 가격. 그 코인에 이미 포지션이 있으면 건너뛰어요.</p>

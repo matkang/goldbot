@@ -384,3 +384,7 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 .bt-reg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
 .bt-reg > div { border: 2px solid #3a3a6a; background: #14142a; padding: 6px; text-align: center; }
 .bt-reg b, .bt-reg span, .bt-reg small { display: block; } .bt-reg span { font-weight: 700; font-size: 14px; margin: 2px 0; } .bt-reg small { font-size: 11px; color: var(--dim); }
+/* 포지션 닫힘 알림 */
+#closealert { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#closealert .sheet-card { width: 100%; max-width: 480px; border: 2px solid #f5c842; }
+#closealert .ca-lines p { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
