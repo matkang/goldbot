@@ -228,7 +228,12 @@ async function step(sym, due = ['rule', 'office']) {
   const pos = posOf(sym);
   const t = S.run.trades[sym];
 
-  if (t && pos) { await manage(sym, pos, t, an, cfg); return; }
+  if (t && pos) {
+    await manage(sym, pos, t, an, cfg);
+    const p2 = posOf(sym);
+    if (p2 && S.run.trades[sym]) await followAdd(sym, p2, S.run.trades[sym], an, cfg, due);
+    return;
+  }
   if (t && !pos) { await finish(sym); return; }
   if (pos) return; // 직접 연 포지션 — 건드리지 않음
 
@@ -276,6 +281,74 @@ async function stepBoth(sym, due, an, cfg) {
   if (!m || m.final === 'flat' || !m.plan) return;
   log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
   await openOffice(sym, m, an);
+}
+
+// 이미 오토 포지션이 있을 때: 같은 방향 신호(규칙) · 판정(회의)이 또 나오면 추가 매수
+//   안전장치: 한 포지션에 최대 addMax번, 추가 사이 addGapMin분 이상, 금액 = 1차 진입과 같은 비율, 반대 방향이면 건너뜀
+async function followAdd(sym, pos, t, an, cfg, due) {
+  const max = Number.isFinite(cfg.addMax) ? cfg.addMax : 3;
+  if (max <= 0 || Date.now() > S.run.until) return;
+  if ((t.adds || 0) >= max) return;
+  if (Date.now() - (t.lastAddAt || t.openedAt || 0) < (cfg.addGapMin ?? 15) * 60e3) return;
+  const src = cfg.source || 'rule';
+  S.run.seen = S.run.seen || {};
+  // ① 규칙: 새 봉에서 같은 방향 신호
+  if (due.includes('rule') && src !== 'office' && S.run.seen[sym] !== an.t) {
+    S.run.seen[sym] = an.t;
+    await saveRun();
+    const sig = an.signal;
+    if (sig && sig.side === pos.side && !(cfg.skipWeak && sig.strength === 'weak')) {
+      const tk = S.tickers[sym];
+      const px = tk && tk.last ? tk.last : sig.price;
+      if (Math.abs(px / sig.price - 1) * 100 > cfg.maxMovePct) { log('info', sym, `[규칙] ${short(sym)} 같은 방향 신호지만 가격이 너무 움직여 추가 매수 건너뜀`); return; }
+      await addMore(sym, pos, t, 'rule', { an, px });
+      return;
+    }
+  }
+  // ② 회의: 같은 방향 판정
+  if (!due.includes('office') || src === 'rule' || !meetingFn) return;
+  const key = `${sym}:office`;
+  const slot = src === 'both' ? Math.floor(Date.now() / (TFMS[cfg.officeTf || '15'] || 900e3)) : an.t;
+  if (S.run.seen[key] === slot) return;
+  S.run.seen[key] = slot;
+  await saveRun();
+  const m = await meetingFn(sym);
+  if (!m || m.final === 'flat' || !m.plan) return;
+  if (m.final !== pos.side) { log('info', sym, `[회의] ${short(sym)} 반대 방향 판정(${m.final === 'long' ? '롱' : '숏'}) — 들고 있는 포지션 유지`); return; }
+  const ap = planFn ? planFn(m) : null;
+  if (!ap) return;
+  if (ap.moved < -ap.slPct / 2) { log('info', sym, `[회의] ${short(sym)} 같은 방향 판정이지만 가격이 불리하게 움직여 추가 매수 건너뜀(${ap.moved.toFixed(2)}%)`); return; }
+  log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+  await addMore(sym, pos, t, 'office', { an, px: ap.px, ap });
+}
+
+async function addMore(sym, pos, t, src, { an, px, ap }) {
+  const cfg = S.settings.auto;
+  const inst = await S.market.instrument(sym);
+  const w = await S.client.wallet();
+  const plan = entryPlan({ available: w.available * 0.95, price: px, lev: pos.lev, pct: cfg.firstPct, inst });
+  if (plan.tooSmall) { log('err', sym, `${short(sym)} 추가 매수할 잔고가 부족해요`); t.lastAddAt = Date.now(); await saveRun(); return; }
+  await S.client.marketOrder({ symbol: sym, side: pos.side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), linkId: `bd-${Date.now()}` });
+  t.adds = (t.adds || 0) + 1;
+  t.lastAddAt = Date.now();
+  await saveRun();
+  await refreshFn();
+  const p = posOf(sym);
+  let exitTxt = '';
+  if (p) {
+    // 익절·손절 다시 걸기: 회의 → 새 판정 가격, 규칙 → 새 평단 기준
+    let tp; let sl;
+    if (src === 'office' && ap) { tp = roundStep(ap.tp, inst.tick); sl = roundStep(ap.sl, inst.tick); }
+    else if (cfg.exit === 'atr' && an.atr > 0) { const ex = atrExits(p.avg, p.side, an.atr, cfg); tp = roundStep(ex.tp, inst.tick); sl = roundStep(ex.sl, inst.tick); }
+    else tp = roundStep(tpPrice(p.avg, p.side, p.lev, cfg.tpPct), inst.tick);
+    if (sl !== undefined) { await S.client.setTpSl(sym, { tp, sl }); if (t.sl) { t.tp = Number(tp); t.sl = Number(sl); } }
+    else { await S.client.setTpSl(sym, { tp }); if (t.sl) t.tp = Number(tp); if (cfg.slPct > 0 || (cfg.autoSl && t.stage >= cfg.slAfterStage)) await placeSl(sym, p, inst, t.stage); }
+    await saveRun();
+    exitTxt = ` · 익절 ${tp}${sl !== undefined ? ` · 손절 ${sl}` : ''}`;
+  }
+  await tagTrade(sym, t.src || src);
+  log('add', sym, `[${SRC_NAME[src]}] ${short(sym)} ${pos.side === 'long' ? '롱' : '숏'} 같은 방향 신호로 추가 매수 (${t.adds}/${cfg.addMax ?? 3}) · 증거금 ${plan.margin.toFixed(2)} ${unit()}${exitTxt}`);
+  await refreshFn();
 }
 
 // 회의 판정대로 진입: 손절·목표 = 판정 가격(지금 가격 기준으로 다시 맞춤), 물타기 없음

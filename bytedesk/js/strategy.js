@@ -30,6 +30,8 @@ export const DEFAULTS = Object.freeze({
     rsiLow: 30,
     rsiHigh: 70,
     maxMovePct: 1,    // 신호 뒤 가격이 이만큼 넘게 움직였으면 진입하지 않음
+    addMax: 3,        // 같은 방향 신호(규칙·회의)가 또 나오면 추가 매수 — 한 포지션에 최대 몇 번(0 = 안 함)
+    addGapMin: 15,    // 추가 매수 사이 최소 간격(분)
     dca: [
       { stage: 2, lossPct: 25, cond: 'rsi', forcePct: 40, sizePct: 15 },
       { stage: 3, lossPct: 40, cond: 'bb', forcePct: 60, sizePct: 33 },
