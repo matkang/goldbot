@@ -4,13 +4,14 @@ import * as bybit from './bybit.js';
 import * as engine from './engine.js';
 import * as paper from './paper.js';
 import * as sync from './sync.js';
+import * as bt from './backtest.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -123,8 +124,8 @@ function onKline(sym, k) {
       if (arr.length > 500) arr.splice(0, arr.length - 500);
       S.analysis[sym] = analyze(arr, S.settings.auto);
       const sig = S.analysis[sym] && S.analysis[sym].signal;
-      if (sig) log('signal', sym, `${short(sym)} ${sig.side === 'long' ? '롱' : '숏'} 신호 (${sig.strength === 'strong' ? '강함' : '약함'}) — RSI ${sig.rsi.toFixed(0)}`);
-      engine.onBarClose(sym);
+      if (sig && (S.settings.auto.tf || '5') === '5') log('signal', sym, `${short(sym)} ${sig.side === 'long' ? '롱' : '숏'} 신호 (${sig.strength === 'strong' ? '강함' : '약함'}) — RSI ${sig.rsi.toFixed(0)}`);
+      engine.onBarClose(sym, k.t);
       emit('bars');
     }
     S.live[sym] = null;
@@ -228,7 +229,7 @@ function tradeStats(list, base) {
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────
-const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync'];
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync', 'backtest'];
 function route() {
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
@@ -656,7 +657,7 @@ function renderAuto() {
   if (run) {
     const left = Math.max(0, S.run.until - Date.now());
     const trades = Object.entries(S.run.trades || {});
-    body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')}</p>
+    body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${a.tf === '15' ? '15분봉' : '5분봉'}</p>
       <p class="dim">${S.run.count}/${S.run.maxTrades}회 끝남 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
@@ -664,8 +665,8 @@ function renderAuto() {
       <p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
-    body = `<p class="dim">${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
-      <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button>
+    body = `<p class="dim">${a.tf === '15' ? '15분봉' : '5분봉'} · ${a.symbols.map(short).join('·')} · ${pro ? '날씨별 배율(프로)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}</p>
+      <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button><button type="button" class="btn ghost" data-act="btgo">백테스트</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
   el.innerHTML = `<section class="card auto"><div class="card-h"><b>오토 모드</b><span class="tag">${S.settings.auto.source === 'office' ? '회의 판정' : '지표 신호'}</span></div>${body}</section>`;
@@ -744,6 +745,7 @@ async function onTradeClick(e) {
       break;
     }
     case 'autoset': go('auto'); break;
+    case 'btgo': go('backtest'); break;
     case 'autostart': {
       if (!S.client) { go('keys'); return; }
       const a = S.settings.auto;
@@ -776,6 +778,7 @@ const RENDER = {
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
       <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
+      <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 누르면 최신 버전으로 바로 바꿔요</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
@@ -872,6 +875,9 @@ const RENDER = {
         <div class="seg" id="folseg"><button type="button" data-fol="off" class="${a.follow === 'off' ? 'on' : ''}">끔</button><button type="button" data-fol="paper" class="${(a.follow || 'paper') === 'paper' ? 'on' : ''}">모의만</button><button type="button" data-fol="all" class="${a.follow === 'all' ? 'on' : ''}">모의+실전</button></div>
         <p class="dim">사무실에서 회의 시작을 눌러 LONG/SHORT가 나오면 버튼 없이 바로 진입해요. 증거금 = 1차 증거금(%) · 배율 = 위 배율, 손절·목표 = 판정 가격. 그 코인에 이미 포지션이 있으면 건너뛰어요.</p>
         <p class="warn">모의+실전은 실제 돈으로 바로 주문돼요.</p></section>
+      <section class="card"><div class="card-h"><b>판단하는 봉</b></div>
+        <div class="seg" id="tfseg"><button type="button" data-atf="5" class="${(a.tf || '5') === '5' ? 'on' : ''}">5분봉</button><button type="button" data-atf="15" class="${a.tf === '15' ? 'on' : ''}">15분봉</button></div>
+        <p class="dim">이 봉이 닫힐 때마다 신호·물타기를 판단해요. 백테스트에서 좋았던 쪽을 고르세요.</p></section>
       <section class="card"><div class="card-h"><b>기본</b></div>
         ${num('f-lev', '배율', a.lev, 1, 100, 1, '배')}
         ${num('f-first', '1차 증거금', a.firstPct, 1, 50, 1, '% 잔고')}
@@ -910,7 +916,10 @@ const RENDER = {
     let syms = [...a.symbols];
     let src = a.source === 'office' ? 'office' : 'rule';
     let fol = a.follow || 'paper';
+    let atf = a.tf || '5';
     el.onclick = async (e) => {
+      const tb = e.target.closest('[data-atf]');
+      if (tb) { atf = tb.dataset.atf; el.querySelectorAll('[data-atf]').forEach((x) => x.classList.toggle('on', x === tb)); return; }
       const fb = e.target.closest('[data-fol]');
       if (fb) {
         if (fb.dataset.fol === 'all' && fol !== 'all' && !(await confirmSheet('실전에서도 자동 진입', ['실전일 때 회의 판정이 나오면 확인 없이 실제 돈으로 바로 주문해요.', '원금 손실이 날 수 있어요.'], '켜기', true))) return;
@@ -945,7 +954,7 @@ const RENDER = {
         });
         S.settings = {
           auto: {
-            ...a, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
+            ...a, tf: atf, source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
             maxTrades: Math.round(n('f-trades', 1, 200)), hours: n('f-hours', 1, 72), skipWeak: $('#f-weak').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
@@ -1006,6 +1015,41 @@ const RENDER = {
         await refresh();
         toast('모의 계좌를 초기화했어요');
         RENDER.paper();
+      }
+    };
+  },
+
+  backtest() {
+    const el = screenBody('backtest');
+    const a = S.settings.auto;
+    const B = btUi;
+    if (!B.syms) B.syms = [...a.symbols];
+    const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
+    el.innerHTML = `<section class="card"><div class="card-h"><b>백테스트 조건</b></div>
+      <span class="lbl">봉</span><div class="seg">${[['5', '5분봉'], ['15', '15분봉'], ['60', '1시간봉']].map(([v, l]) => `<button type="button" data-btf="${v}" class="${B.tf === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <span class="lbl">기간</span><div class="seg">${(B.tf === '5' ? [[30, '1개월'], [90, '3개월'], [180, '6개월']] : [[90, '3개월'], [180, '6개월'], [365, '1년'], [730, '2년']]).map(([v, l]) => `<button type="button" data-bdays="${v}" class="${B.days === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <span class="lbl">코인</span><div class="chips">${COINS.map((c) => `<button type="button" class="chip ${B.syms.includes(c) ? 'on' : ''}" data-bsym="${c}">${short(c)}</button>`).join('')}</div>
+      <label class="field"><span>시작 금액</span><input type="number" id="bt-start" value="${B.start}" min="100" step="100" inputmode="decimal"><em>USDT</em></label>
+      <p class="dim small">지금 오토 설정: ${S.settings.pro.on ? '프로(날씨별 배율)' : `${a.lev}배`} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}</p>
+      ${B.tf === '5' ? '<p class="dim small">5분봉은 데이터가 많아 폰 메모리를 생각해 6개월까지만 돼요.</p>' : ''}
+      <p class="dim small">지표 신호(RSI+볼린저) 규칙으로 돌려요. 회의 판정은 과거의 롱숏 비율·공포탐욕 같은 자료가 없어 백테스트할 수 없어요.</p>
+      <p class="dim small">계산은 보수적으로 해요: 한 봉 안에서 익절·손절이 둘 다 닿으면 손절로 · 수수료 0.055% 양쪽 · 실제 펀딩비 기록 · 청산 = 증거금 전부 잃음.</p>
+      <div class="row2"><button type="button" class="btn primary" data-act="btrun" ${B.busy ? 'disabled' : ''}>백테스트 실행</button><button type="button" class="btn" data-act="btcmp" ${B.busy ? 'disabled' : ''}>8가지 설정 비교</button></div>
+      <p class="dim" id="bt-prog">${esc(B.prog || '')}</p></section>
+      <div id="bt-out"></div>`;
+    if (B.view) renderBtOut();
+    el.onclick = async (e) => {
+      const t = e.target.closest('[data-btf],[data-bdays],[data-bsym],[data-act],[data-bv],[data-bapply]');
+      if (!t || B.busy) return;
+      if (t.dataset.btf) { B.tf = t.dataset.btf; if (B.tf === '5' && B.days > 180) B.days = 180; RENDER.backtest(); return; }
+      if (t.dataset.bdays) { B.days = Number(t.dataset.bdays); RENDER.backtest(); return; }
+      if (t.dataset.bsym) { const c = t.dataset.bsym; B.syms = B.syms.includes(c) ? B.syms.filter((x) => x !== c) : [...B.syms, c]; t.classList.toggle('on', B.syms.includes(c)); return; }
+      if (t.dataset.bv !== undefined) { B.view = { ...B.view, pick: Number(t.dataset.bv) }; renderBtOut(); const d = document.getElementById('bt-detail'); if (d && d.scrollIntoView) d.scrollIntoView({ behavior: 'smooth' }); return; }
+      if (t.dataset.bapply !== undefined) { await applyVariant(Number(t.dataset.bapply)); return; }
+      if (t.dataset.act === 'btrun' || t.dataset.act === 'btcmp') {
+        if (!B.syms.length) { toast('코인을 하나 이상 고르세요', true); return; }
+        B.start = Math.max(100, Number($('#bt-start').value) || 10000);
+        await runBacktest(t.dataset.act === 'btcmp');
       }
     };
   },
@@ -1133,6 +1177,162 @@ function registerSW() {
 }
 
 // ── 시작 ──────────────────────────────────────────────────────
+// ── 백테스트 ──────────────────────────────────────────────────
+const btUi = { tf: '15', days: 365, start: 10000, syms: null, busy: false, prog: '', view: null };
+const btMem = {};
+const TF_NAME = { 5: '5분봉', 15: '15분봉', 60: '1시간봉' };
+// 큰 수익률은 짧게(+12,345% → +12,345%, 소수점 없음)
+const pctBig = (v) => `${signed(v, Math.abs(v) >= 1000 ? 0 : 1)}%`;
+function btProg(t) { btUi.prog = t; const p = document.getElementById('bt-prog'); if (p) p.textContent = t; }
+const tick0 = () => new Promise((r) => setTimeout(r, 0));
+
+// 과거 차트·펀딩비: 받은 건 6시간 동안 이 기기에 보관(다시 돌릴 때 빠르게)
+async function btData(sym, tf, days, i, n) {
+  const k = `bt:${sym}:${tf}:${days}`;
+  if (btMem[k] && Date.now() - btMem[k].at < 6 * 3600e3) return btMem[k];
+  let d = await store.get(k);
+  if (!d || Date.now() - d.at > 6 * 3600e3) {
+    const bars = await bt.downloadBars(S.market, sym, tf, days, (f) => btProg(`차트 받는 중 ${short(sym)} ${Math.round(f * 100)}% (${i + 1}/${n})`));
+    btProg(`펀딩비 기록 받는 중 ${short(sym)} (${i + 1}/${n})`);
+    let fund = [];
+    try { fund = bars.length ? await bt.downloadFunding(S.market, sym, bars[0].t, bars[bars.length - 1].t + bt.TF_MS[tf]) : []; } catch { /* 펀딩 없이 */ }
+    d = { at: Date.now(), bars, fund };
+    try { await store.set(k, d); } catch { /* 저장 공간 부족이면 이번만 */ }
+  }
+  btMem[k] = d;
+  return d;
+}
+
+async function runBacktest(compare) {
+  const B = btUi;
+  B.busy = true; B.view = null; RENDER.backtest();
+  try {
+    const data = {};
+    for (const [i, sym] of B.syms.entries()) {
+      const d = await btData(sym, B.tf, B.days, i, B.syms.length);
+      if (d.bars.length < 300) { toast(`${short(sym)} 과거 차트가 너무 짧아 빼요`); continue; }
+      btProg(`지표 계산 중 ${short(sym)}…`); await tick0();
+      data[sym] = { bars: d.bars, fund: d.fund, P: bt.prepare(d.bars), inst: await S.market.instrument(sym) };
+    }
+    if (!Object.keys(data).length) throw new Error('돌릴 차트가 없어요');
+    const base = S.settings.auto;
+    const list = compare ? bt.variants(base) : [{ name: '지금 설정', cfg: base }];
+    const runs = [];
+    for (const [i, v] of list.entries()) {
+      btProg(`시뮬레이션 ${i + 1}/${list.length} — ${v.name}`); await tick0();
+      runs.push({ ...v, r: bt.simulate(data, v.cfg, S.settings.pro, { start: B.start, tf: B.tf }) });
+    }
+    const all = Object.values(data).map((x) => x.bars);
+    const from = Math.min(...all.map((b) => b[0].t));
+    const to = Math.max(...all.map((b) => b[b.length - 1].t));
+    B.view = { runs, pick: 0, tf: B.tf, days: B.days, syms: Object.keys(data), from, to };
+    btProg(`끝 — ${new Date(from).toLocaleDateString('ko-KR')} ~ ${new Date(to).toLocaleDateString('ko-KR')} · ${Object.keys(data).map(short).join('·')} · ${TF_NAME[B.tf]} ${all.reduce((s, b) => s + b.length, 0).toLocaleString()}개`);
+  } catch (e) {
+    btProg(`실패: ${bybit.explain(e)}`);
+    toast(bybit.explain(e), true);
+  } finally {
+    B.busy = false;
+    RENDER.backtest();
+  }
+}
+
+function renderBtOut() {
+  const V = btUi.view;
+  const out = document.getElementById('bt-out');
+  if (!V || !out) return;
+  const pc = (v) => `<b class="${v >= 0 ? 'up' : 'down'}">${pctBig(v)}</b>`;
+  const rate = (g) => (g.n ? ((g.wins / g.n) * 100).toFixed(0) : 0);
+  let html = '';
+  if (V.runs.length > 1) {
+    const best = V.runs.reduce((bi, x, i) => (x.r.ret > V.runs[bi].r.ret ? i : bi), 0);
+    html += `<section class="card"><div class="card-h"><b>설정 비교</b><span class="dim">줄을 누르면 자세히</span></div>
+      <table class="bt-cmp"><thead><tr><th>설정</th><th>수익률</th><th>승률</th><th>낙폭</th><th>거래</th><th>청산</th></tr></thead><tbody>
+      ${V.runs.map((x, i) => `<tr data-bv="${i}" class="${i === V.pick ? 'sel' : ''}"><td>${i === best ? '🏆 ' : ''}${esc(x.name)}</td><td class="${x.r.ret >= 0 ? 'up' : 'down'}">${pctBig(x.r.ret)}</td><td>${x.r.rate.toFixed(0)}%</td><td class="down">-${(x.r.mdd * 100).toFixed(0)}%</td><td>${x.r.n}</td><td>${x.r.liqs}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="dim small">낙폭 = 최대 낙폭, 가장 높았던 자산에서 가장 많이 떨어졌던 폭. 수익률이 비슷하면 낙폭이 작은 쪽이 더 안전해요.</p></section>`;
+  }
+  const x = V.runs[V.pick];
+  const r = x.r;
+  const [h1, h2] = r.halves;
+  const maxM = Math.max(1, ...r.monthly.map((m) => Math.abs(m.ret)));
+  const curTf = S.settings.auto.tf || '5';
+  html += `<section class="card" id="bt-detail"><div class="card-h"><b>${esc(x.name)}</b><span class="tag">${TF_NAME[V.tf]} · ${V.days >= 365 ? `${V.days / 365}년` : `${V.days / 30}개월`}</span></div>
+    ${x.desc ? `<p class="dim small">${esc(x.desc)}</p>` : ''}
+    ${r.broke ? '<p class="warn">잔고가 거의 0이 돼서 중간에 멈췄어요.</p>' : ''}
+    <div class="stat3 bt4"><div><small>수익률</small>${pc(r.ret)}</div><div><small>승률</small><b>${r.rate.toFixed(1)}%</b></div><div><small>최대 낙폭</small><b class="down">-${(r.mdd * 100).toFixed(1)}%</b></div><div><small>거래</small><b>${r.n}회</b></div></div>
+    <canvas id="bt-curve" class="bt-curve"></canvas>
+    <div class="bt-grid">
+      <span>시작 → 끝</span><b>${money(r.start, 0)} → ${money(r.end, 0)}</b>
+      <span>이긴 / 진 거래</span><b>${r.wins} / ${r.n - r.wins}</b>
+      <span>평균 이익 / 손실</span><b><i class="up">${signed(r.avgWin)}</i> / <i class="down">${signed(r.avgLoss)}</i></b>
+      <span>손익비(총이익÷총손실)</span><b>${Number.isFinite(r.pf) ? r.pf.toFixed(2) : '∞'}</b>
+      <span>낸 수수료</span><b class="down">-${money(r.fees)}</b>
+      <span>펀딩비</span><b class="${r.funding >= 0 ? 'up' : 'down'}">${signed(r.funding)}</b>
+      <span>손절 / 청산</span><b>${r.sls} / <i class="${r.liqs ? 'down' : ''}">${r.liqs}</i></b>
+      <span>최장 연패</span><b>${r.worstStreak}번</b>
+      <span>물타기 단계별 거래</span><b>${r.stages.map((n, i) => `${i + 1}차 ${n}`).join(' · ')}</b>
+      <span>가장 큰 손실</span><b>${r.worstTrade ? `<i class="down">${signed(r.worstTrade.pnl)}</i> ${short(r.worstTrade.sym)} ${r.worstTrade.reason}` : '-'}</b>
+    </div></section>
+    <section class="card"><div class="card-h"><b>앞 절반 · 뒤 절반</b></div>
+      <p class="dim small">두 구간 다 좋아야 운이 아니라 규칙이 먹힌다고 볼 수 있어요.</p>
+      <div class="bt-grid"><span>앞 절반</span><b>${pc(h1.ret)} · 승률 ${rate(h1)}% · ${h1.n}회</b>
+      <span>뒤 절반</span><b>${pc(h2.ret)} · 승률 ${rate(h2)}% · ${h2.n}회</b></div></section>
+    <section class="card"><div class="card-h"><b>코인별</b></div><div class="bt-grid">
+      ${Object.entries(r.perSym).map(([sym, g]) => `<span>${short(sym)}</span><b><i class="${g.pnl >= 0 ? 'up' : 'down'}">${signed(g.pnl)}</i> · 승률 ${rate(g)}% · ${g.n}회</b>`).join('') || '<span>거래 없음</span><b></b>'}
+    </div></section>
+    <section class="card"><div class="card-h"><b>월별 수익률</b></div>
+      ${r.monthly.map((m) => `<div class="bt-mon"><span>${m.k}</span><i><em class="${m.ret >= 0 ? 'pos' : 'neg'}" data-w="${Math.max(2, (Math.abs(m.ret) / maxM) * 100).toFixed(0)}"></em></i><b class="${m.ret >= 0 ? 'up' : 'down'}">${signed(m.ret, 1)}%</b></div>`).join('')}
+    </section>
+    ${x.name !== '지금 설정' || (V.tf !== curTf && V.tf !== '60') ? `<button type="button" class="btn primary big" data-bapply="${V.pick}">이 설정을 오토 모드에 쓰기${V.tf !== curTf && V.tf !== '60' ? ` (${V.tf}분봉으로)` : ''}</button>` : ''}
+    <details class="card"><summary><b>거래 목록 (최근 100개)</b></summary>
+      <div class="bt-list">${r.trades.slice(-100).reverse().map((t) => `<div><span>${new Date(t.openT).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><span>${short(t.sym)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차</span><span>${t.reason}</span><b class="${t.pnl >= 0 ? 'up' : 'down'}">${signed(t.pnl)} (${signed(t.roe, 0)}%)</b></div>`).join('')}</div>
+    </details>`;
+  out.innerHTML = html;
+  out.querySelectorAll('[data-w]').forEach((e) => { e.style.width = `${e.dataset.w}%`; }); // CSP: 인라인 style 대신 스크립트로
+  drawBtCurve(r);
+}
+
+function drawBtCurve(r) {
+  const cv = document.getElementById('bt-curve');
+  if (!cv || r.curve.length < 2) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 320;
+  const h = 150;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  const t0 = r.curve[0][0]; const t1 = r.curve[r.curve.length - 1][0];
+  const vs = r.curve.map((p) => p[1]);
+  const lo = Math.min(r.start, ...vs); const hi = Math.max(r.start, ...vs);
+  const X = (t) => 4 + ((t - t0) / Math.max(1, t1 - t0)) * (w - 8);
+  const Y = (v) => 16 + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * (h - 32);
+  g.strokeStyle = '#555570'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, Y(r.start)); g.lineTo(w, Y(r.start)); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = r.end >= r.start ? '#2fd47a' : '#ff5c6c'; g.lineWidth = 2; g.beginPath();
+  r.curve.forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v))));
+  g.stroke();
+  g.fillStyle = '#9a98b3'; g.font = '11px Galmuri11, sans-serif';
+  g.fillText(`최고 ${money(hi, 0)}`, 4, 11); g.fillText(`최저 ${money(lo, 0)}`, 4, h - 3);
+  g.textAlign = 'right';
+  g.fillText(new Date(t0).toLocaleDateString('ko-KR'), w - 4, 11);
+  g.fillText(new Date(t1).toLocaleDateString('ko-KR'), w - 4, h - 3);
+}
+
+async function applyVariant(i) {
+  const V = btUi.view;
+  const v = V.runs[i];
+  const tf = V.tf === '60' ? (S.settings.auto.tf || '5') : V.tf;
+  const lines = [`'${v.name}' 설정을 오토 모드에 넣어요.`];
+  if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${tf}분봉으로 바꿔요(백테스트와 같게).`);
+  if (V.tf === '60') lines.push('오토 모드는 1시간봉을 지원하지 않아 봉은 그대로 둬요.');
+  if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
+  lines.push('과거에 좋았다고 앞으로도 좋다는 보장은 없어요.');
+  if (!(await confirmSheet('이 설정 쓰기', lines, '적용'))) return;
+  S.settings = { ...S.settings, auto: { ...v.cfg, tf } };
+  await saveSettings();
+  toast('오토 설정을 바꿨어요');
+  RENDER.backtest();
+}
+
 // 다른 기기에서 바뀐 걸 받았을 때(기기 연동)
 let remoteMode = null;
 async function onRemote(d) {
@@ -1200,7 +1400,15 @@ async function boot() {
     canLead: () => !(remoteMode === 'live' && !S.key),
   });
   engine.setActive(sync.isLeader());
-  engine.init({ refresh, meetingFor });
+  engine.init({
+    refresh,
+    meetingFor,
+    barsFor: async (sym, tf) => {
+      const ms = bt.TF_MS[tf];
+      const bars = await S.market.klines(sym, tf, 400);
+      return bars.filter((b) => b.t + ms <= bybit.now()); // 닫힌 봉만
+    },
+  });
   setInterval(refresh, 10000);
   setInterval(() => { if (!$('#panel-trade').hidden && S.run && S.run.on) renderAuto(); }, 30000);
   document.addEventListener('visibilitychange', () => {

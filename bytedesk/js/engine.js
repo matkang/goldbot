@@ -6,6 +6,7 @@ import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short }
 
 let refreshFn = async () => {};
 let meetingFn = null;
+let barsFn = null; // 15분봉 오토용: 닫힌 봉을 새로 받아오는 함수
 let lockRelease = null;
 let wake = null;
 const chains = {};
@@ -26,8 +27,9 @@ export function setActive(on) {
 }
 export const isActive = () => active;
 
-export function init({ refresh, meetingFor }) {
+export function init({ refresh, meetingFor, barsFor }) {
   refreshFn = refresh;
+  barsFn = barsFor || null;
   meetingFn = meetingFor || null;
   if (S.run && S.run.on && active) resume();
 }
@@ -148,8 +150,10 @@ async function finish(sym) {
 }
 
 // 5분봉이 닫힐 때 app.js가 부른다
-export function onBarClose(sym) {
+export function onBarClose(sym, barT) {
   if (!active || !S.run || !S.run.on || !S.run.symbols.includes(sym)) return;
+  // 15분봉 오토: 5분봉 세 개가 닫혀 15분봉이 닫힐 때만 판단
+  if ((S.settings.auto.tf || '5') === '15' && barT !== undefined && (barT + 300e3) % 900e3 !== 0) return;
   serial(sym, () => step(sym));
 }
 
@@ -164,7 +168,8 @@ function levFor(sym) {
 async function step(sym) {
   if (!S.run.on) return;
   const cfg = S.settings.auto;
-  const an = analyze(S.bars[sym], cfg);
+  const bars = (cfg.tf || '5') === '15' && barsFn ? await barsFn(sym, '15') : S.bars[sym];
+  const an = analyze(bars, cfg);
   if (!an) return;
   await refreshFn();
   const pos = posOf(sym);

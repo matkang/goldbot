@@ -1,0 +1,302 @@
+// 백테스트 — 오토 모드(지표 신호)를 과거 바이비트 차트에 그대로 돌려 본다.
+// 오토 모드와 같은 규칙: 봉이 닫힐 때 신호 판단 → 종가로 진입, 익절·손절·청산은 봉 안 고가·저가로 확인,
+// 물타기는 봉 종가의 손실률로 판단. 보수적으로 계산: 한 봉 안에서 익절과 손절(청산)이 둘 다 닿으면 손절이 먼저라고 봄,
+// 갭으로 손절가를 뛰어넘으면 그 봉 시가로 체결. 수수료 0.055%(시장가) 양쪽, 실제 펀딩비 기록 반영, 격리 마진·청산 = 증거금 전부 잃음.
+import { rsi, bb, ema, atr } from './ind.js';
+import { tpPrice, fixedSlPrice, autoSlPrice } from './strategy.js';
+
+export const FEE = 0.00055;
+const MMR = 0.005;
+export const TF_MS = { 5: 300e3, 15: 900e3, 60: 3600e3 };
+const DAY = 86400e3;
+
+// ── 데이터 받기 ───────────────────────────────────────────────
+// 닫힌 봉만, 오래된 → 최신. 바이비트는 한 번에 1000개까지라 뒤에서부터 나눠 받음.
+export async function downloadBars(market, sym, tf, days, onProg = () => {}) {
+  const ms = TF_MS[tf];
+  const end = Math.floor(Date.now() / ms) * ms - 1; // 진행 중인 봉 제외
+  const start = end - days * DAY;
+  const out = new Map();
+  let cursor = end;
+  const total = Math.ceil((days * DAY) / ms);
+  for (let guard = 0; guard < 300 && cursor > start; guard += 1) {
+    const list = await market.klinesRange(sym, tf, start, cursor, 1000);
+    if (!list.length) break;
+    for (const b of list) if (b.t >= start && b.t + ms <= end + 1) out.set(b.t, b);
+    const oldest = list[0].t;
+    onProg(Math.min(1, out.size / total));
+    if (oldest <= start || list.length < 1000) break;
+    cursor = oldest - 1;
+  }
+  return [...out.values()].sort((a, b) => a.t - b.t);
+}
+
+export async function downloadFunding(market, sym, from, to) {
+  const out = new Map();
+  let cursor = to;
+  for (let guard = 0; guard < 60 && cursor > from; guard += 1) {
+    const list = await market.fundingHistory(sym, cursor);
+    if (!list.length) break;
+    for (const f of list) if (f.t >= from && f.t <= to) out.set(f.t, f);
+    const oldest = list[0].t;
+    if (oldest <= from || list.length < 200) break;
+    cursor = oldest - 1;
+  }
+  return [...out.values()].sort((a, b) => a.t - b.t);
+}
+
+// ── 지표 미리 계산(한 번만) ─────────────────────────────────
+// 오토 모드 analyze()와 같은 식. 날씨는 최근 400봉 안에서의 변동성 순위.
+export function prepare(bars) {
+  const c = bars.map((b) => b.c);
+  const a = atr(bars, 14);
+  const vol = a.map((x, i) => x / bars[i].c);
+  const tier = new Array(bars.length).fill('cloudy');
+  for (let i = 59; i < bars.length; i += 1) {
+    const cur = vol[i];
+    if (!Number.isFinite(cur)) continue;
+    let lo = 0;
+    let n = 0;
+    for (let j = Math.max(0, i - 398); j <= i; j += 1) {
+      if (!Number.isFinite(vol[j])) continue;
+      n += 1;
+      if (vol[j] < cur) lo += 1;
+    }
+    const p = lo / n;
+    tier[i] = p < 0.5 ? 'clear' : p < 0.8 ? 'cloudy' : 'storm';
+  }
+  return { c, r: rsi(c, 14), band: bb(c, 20, 2), band25: bb(c, 20, 2.5), e200: ema(c, 200), tier };
+}
+
+export function signalAt(bars, P, i, cfg) {
+  if (i < 200) return null;
+  const { r, band, e200 } = P;
+  const trendUp = P.c[i] > e200[i];
+  const touchedLo = [0, 1, 2].some((k) => bars[i - k].l <= band.lo[i - k]);
+  const touchedUp = [0, 1, 2].some((k) => bars[i - k].h >= band.up[i - k]);
+  if (r[i - 1] < cfg.rsiLow && r[i] >= cfg.rsiLow && touchedLo) return { side: 'long', strength: trendUp ? 'strong' : 'weak' };
+  if (r[i - 1] > cfg.rsiHigh && r[i] <= cfg.rsiHigh && touchedUp) return { side: 'short', strength: trendUp ? 'weak' : 'strong' };
+  return null;
+}
+
+const liqOf = (p) => p.avg * (1 - (p.side === 'long' ? 1 : -1) * (1 / p.lev - MMR));
+const floorStep = (q, step) => Math.floor(q / step + 1e-9) * step;
+
+// ── 시뮬레이션 ────────────────────────────────────────────────
+// data: { sym: { bars, P, fund, inst } }  cfg = 오토 설정, pro = 프로 모드 설정
+export function simulate(data, cfg, pro, { start = 10000, tf = '15', signalFn = signalAt } = {}) {
+  const syms = Object.keys(data);
+  const ms = TF_MS[tf];
+  const times = [...new Set(syms.flatMap((s) => data[s].bars.map((b) => b.t)))].sort((a, b) => a - b);
+  const idx = {};
+  const fptr = {};
+  for (const s of syms) { idx[s] = new Map(data[s].bars.map((b, i) => [b.t, i])); fptr[s] = 0; }
+
+  let balance = start;
+  const pos = {};
+  const trades = [];
+  const curve = [];
+  let peak = start;
+  let mdd = 0;
+  let mddAt = 0;
+  let fees = 0;
+  let funding = 0;
+  let skipped = 0;
+  let broke = false;
+  const lastClose = {};
+  const used = () => Object.values(pos).reduce((a, p) => a + (p.size * p.avg) / p.lev, 0);
+  const avail = () => Math.max(0, balance - used());
+
+  function slFor(p) {
+    const cands = [];
+    if (cfg.slPct > 0) cands.push(fixedSlPrice(p.avg, p.side, p.lev, cfg.slPct));
+    if (cfg.autoSl && p.stage >= cfg.slAfterStage) cands.push(autoSlPrice(p.avg, liqOf(p), cfg.slDistPct));
+    if (!cands.length) return 0;
+    return p.side === 'long' ? Math.max(...cands) : Math.min(...cands);
+  }
+
+  function close(sym, p, px, reason, t) {
+    const dir = p.side === 'long' ? 1 : -1;
+    let pnl;
+    if (reason === '청산') pnl = -(p.size * p.avg) / p.lev; // 격리 증거금 전부
+    else {
+      const fee = p.size * px * FEE;
+      fees += fee;
+      p.fee += fee;
+      pnl = (px - p.avg) * p.size * dir - fee;
+    }
+    balance += pnl;
+    p.realized += pnl;
+    trades.push({
+      sym, side: p.side, openT: p.openT, closeT: t, entry: p.first, avg: p.avg, exit: px, stage: p.stage, lev: p.lev,
+      pnl: p.realized, roe: (p.realized / p.maxMargin) * 100, reason, fee: p.fee, fund: p.fund, margin: p.maxMargin,
+    });
+    delete pos[sym];
+  }
+
+  for (const t of times) {
+    if (broke) break;
+    for (const sym of syms) {
+      const i = idx[sym].get(t);
+      if (i === undefined) continue;
+      const D = data[sym];
+      const b = D.bars[i];
+      lastClose[sym] = b.c;
+      let p = pos[sym];
+      let exited = false;
+
+      // 펀딩비: 이 봉 시작 시각까지 지난 펀딩 시점에 들고 있었으면 냄/받음
+      const F = D.fund;
+      while (fptr[sym] < F.length && F[fptr[sym]].t <= b.t) {
+        const f = F[fptr[sym]];
+        if (p && f.t >= p.openT) {
+          const amt = p.size * b.o * f.rate * (p.side === 'long' ? 1 : -1);
+          balance -= amt; p.realized -= amt; p.fund -= amt; funding -= amt;
+        }
+        fptr[sym] += 1;
+      }
+
+      // 봉 안: 손절·청산(먼저) → 익절
+      if (p) {
+        const long = p.side === 'long';
+        const liq = liqOf(p);
+        const useSl = p.sl && (long ? p.sl > liq : p.sl < liq);
+        const stop = useSl ? p.sl : liq;
+        if (long ? b.l <= stop : b.h >= stop) {
+          if (useSl) close(sym, p, long ? Math.min(stop, b.o) : Math.max(stop, b.o), '손절', b.t + ms);
+          else close(sym, p, liq, '청산', b.t + ms);
+          exited = true;
+        } else if (p.tp && (long ? b.h >= p.tp : b.l <= p.tp)) {
+          close(sym, p, p.tp, '익절', b.t + ms);
+          exited = true;
+        }
+      }
+      p = pos[sym];
+
+      // 봉 종가: 물타기 판단
+      if (p) {
+        const next = cfg.dca.find((d) => d.stage === p.stage + 1);
+        if (next) {
+          const dir = p.side === 'long' ? 1 : -1;
+          const im = (p.size * p.avg) / p.lev;
+          const loss = Math.max(0, (-(b.c - p.avg) * p.size * dir / im) * 100);
+          let due = loss >= next.forcePct;
+          if (!due && loss >= next.lossPct) {
+            const long = p.side === 'long';
+            due = next.cond === 'rsi' ? (long ? D.P.r[i] < 35 : D.P.r[i] > 65) : (long ? b.c < D.P.band25.lo[i] : b.c > D.P.band25.up[i]);
+          }
+          if (due) {
+            const margin = avail() * 0.95 * next.sizePct / 100;
+            const qty = floorStep((margin * p.lev) / b.c, D.inst.step);
+            if (qty >= Math.max(D.inst.minQty, D.inst.minNotional / b.c) && next.sizePct > 0) {
+              const fee = qty * b.c * FEE;
+              fees += fee; balance -= fee; p.realized -= fee; p.fee += fee;
+              p.avg = (p.avg * p.size + b.c * qty) / (p.size + qty);
+              p.size += qty;
+              p.maxMargin = Math.max(p.maxMargin, (p.size * p.avg) / p.lev);
+            }
+            p.stage = next.stage;
+            p.tp = tpPrice(p.avg, p.side, p.lev, cfg.tpPct);
+            p.sl = slFor(p);
+          }
+        }
+      } else if (!exited) {
+        // 새 진입
+        const sig = signalFn(D.bars, D.P, i, cfg);
+        if (sig && !(cfg.skipWeak && sig.strength === 'weak')) {
+          const tier = D.P.tier[i];
+          const lev = Math.min(pro.on ? (pro.levByWeather[tier] || cfg.lev) : cfg.lev, D.inst.maxLev);
+          let pct = cfg.firstPct;
+          if (pro.on && tier === 'storm') pct *= 1 - pro.stormFirstCut / 100;
+          const margin = avail() * pct / 100;
+          const qty = Math.min(floorStep((margin * lev) / b.c, D.inst.step), D.inst.maxQty);
+          if (qty < Math.max(D.inst.minQty, D.inst.minNotional / b.c)) skipped += 1;
+          else {
+            const fee = qty * b.c * FEE;
+            fees += fee; balance -= fee;
+            const np = { side: sig.side, size: qty, avg: b.c, first: b.c, lev, stage: 1, openT: b.t + ms, realized: -fee, fee, fund: 0, maxMargin: (qty * b.c) / lev };
+            np.tp = tpPrice(b.c, sig.side, lev, cfg.tpPct);
+            np.sl = slFor(np);
+            pos[sym] = np;
+          }
+        }
+      }
+    }
+    // 자산 곡선·최대 낙폭(봉 종가 기준 평가 손익 포함)
+    const upl = Object.entries(pos).reduce((a, [s, p]) => a + (lastClose[s] - p.avg) * p.size * (p.side === 'long' ? 1 : -1), 0);
+    const eq = balance + upl;
+    if (eq > peak) peak = eq;
+    const dd = peak > 0 ? (peak - eq) / peak : 0;
+    if (dd > mdd) { mdd = dd; mddAt = t; }
+    if (!curve.length || t - curve[curve.length - 1][0] >= 6 * 3600e3) curve.push([t, eq]);
+    if (eq <= start * 0.01) broke = true;
+  }
+  // 끝까지 열려 있던 포지션은 마지막 종가로 정리(표시용)
+  const endT = times[times.length - 1] || 0;
+  for (const [s, p] of Object.entries(pos)) close(s, p, lastClose[s], '기간 끝', endT);
+  curve.push([endT, balance]);
+  return summarize({ trades, curve, start, end: balance, mdd, mddAt, fees, funding, skipped, broke, from: times[0] || 0, to: endT });
+}
+
+export function summarize(r) {
+  const { trades } = r;
+  const wins = trades.filter((x) => x.pnl > 0);
+  const losses = trades.filter((x) => x.pnl <= 0);
+  const sum = (a) => a.reduce((s, x) => s + x.pnl, 0);
+  let streak = 0;
+  let worst = 0;
+  for (const x of trades) { streak = x.pnl <= 0 ? streak + 1 : 0; worst = Math.max(worst, streak); }
+  const by = (k) => trades.reduce((m, x) => { (m[x[k]] = m[x[k]] || []).push(x); return m; }, {});
+  const grp = (list) => ({ n: list.length, wins: list.filter((x) => x.pnl > 0).length, pnl: sum(list) });
+  // 월별 수익률(그 달 시작 자산 대비)
+  const monthly = [];
+  let prev = null;
+  for (const [t, eq] of r.curve) {
+    const d = new Date(t);
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (!prev || prev.k !== k) { if (prev) monthly.push(prev); prev = { k, from: prev ? prev.to : r.start, to: eq }; } else prev.to = eq;
+  }
+  if (prev) monthly.push(prev);
+  // 앞 절반 / 뒤 절반(설정이 운 좋은 구간에만 맞았는지 확인)
+  const mid = r.from + (r.to - r.from) / 2;
+  const eqAt = (t) => { let v = r.start; for (const [ct, eq] of r.curve) { if (ct > t) break; v = eq; } return v; };
+  const half = (a, z) => {
+    const list = trades.filter((x) => x.closeT > a && x.closeT <= z);
+    const e0 = eqAt(a); const e1 = z >= r.to ? r.end : eqAt(z);
+    return { ...grp(list), ret: e0 > 0 ? ((e1 / e0) - 1) * 100 : 0 };
+  };
+  return {
+    ...r,
+    n: trades.length,
+    wins: wins.length,
+    rate: trades.length ? (wins.length / trades.length) * 100 : 0,
+    ret: ((r.end / r.start) - 1) * 100,
+    avgWin: wins.length ? sum(wins) / wins.length : 0,
+    avgLoss: losses.length ? sum(losses) / losses.length : 0,
+    pf: losses.length && sum(losses) !== 0 ? sum(wins) / -sum(losses) : (wins.length ? Infinity : 0),
+    liqs: trades.filter((x) => x.reason === '청산').length,
+    sls: trades.filter((x) => x.reason === '손절').length,
+    worstStreak: worst,
+    stages: [1, 2, 3, 4].map((s) => trades.filter((x) => x.stage === s).length),
+    perSym: Object.fromEntries(Object.entries(by('sym')).map(([k, v]) => [k, grp(v)])),
+    monthly: monthly.map((m) => ({ k: m.k, ret: m.from > 0 ? ((m.to / m.from) - 1) * 100 : 0 })),
+    halves: [half(r.from - 1, mid), half(mid, r.to)],
+    worstTrade: trades.reduce((w, x) => (!w || x.pnl < w.pnl ? x : w), null),
+  };
+}
+
+// 비교용 설정 묶음(지금 설정에서 하나씩 바꿔 봄)
+export function variants(base) {
+  const noDca = base.dca.map((d) => ({ ...d, sizePct: 0 }));
+  const dca2 = base.dca.map((d) => (d.stage > 2 ? { ...d, sizePct: 0 } : d));
+  return [
+    { name: '지금 설정', cfg: base },
+    { name: '배율 10배', cfg: { ...base, lev: 10 } },
+    { name: '손절 50% 추가', cfg: { ...base, slPct: 50 } },
+    { name: '물타기 없음', cfg: { ...base, dca: noDca } },
+    { name: '물타기 2차까지', cfg: { ...base, dca: dca2 } },
+    { name: '약한 신호 제외', cfg: { ...base, skipWeak: true } },
+    { name: '익절 20%', cfg: { ...base, tpPct: 20 } },
+    { name: '안전 조합', desc: '10배 · 익절 15% · 손절 40% · 물타기 2차까지 · 약한 신호 제외', cfg: { ...base, lev: 10, tpPct: 15, slPct: 40, dca: dca2, skipWeak: true } },
+  ];
+}

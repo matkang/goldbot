@@ -90,6 +90,16 @@ export function createMarket(envKey) {
       // 최신이 앞 → 오래된 순으로 뒤집기
       return r.list.map((k) => ({ t: Number(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).reverse();
     },
+    // 기간 지정(백테스트용) — 최대 1000개, 오래된 → 최신
+    async klinesRange(symbol, interval, start, end, limit = 1000) {
+      const r = await publicGet(base, '/v5/market/kline', { category: 'linear', symbol, interval, start: String(start), end: String(end), limit: String(limit) });
+      return r.list.map((k) => ({ t: Number(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).reverse();
+    },
+    // 펀딩비 기록 — endTime 이전 200개, 오래된 → 최신
+    async fundingHistory(symbol, endTime) {
+      const r = await publicGet(base, '/v5/market/funding/history', { category: 'linear', symbol, endTime: String(endTime), limit: '200' });
+      return r.list.map((x) => ({ t: +x.fundingRateTimestamp, rate: +x.fundingRate })).reverse();
+    },
     async openInterest(symbol) {
       const r = await publicGet(base, '/v5/market/open-interest', { category: 'linear', symbol, intervalTime: '1h', limit: '25' });
       return r.list.map((x) => ({ t: +x.timestamp, oi: +x.openInterest })).reverse();
