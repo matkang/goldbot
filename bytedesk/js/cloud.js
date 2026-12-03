@@ -19,10 +19,9 @@ let pendTimer = null;
 export const info = { beat: null, err: null, at: 0 };
 
 export const enabled = () => !!sess;
-export const email = () => (sess ? sess.email : '');
 
-async function http(path, { method = 'GET', body, auth = false } = {}) {
-  const h = { apikey: PK, 'Content-Type': 'application/json', 'x-region': 'ap-northeast-2' };
+async function http(path, { method = 'GET', body, auth = false, headers = {} } = {}) {
+  const h = { apikey: PK, 'Content-Type': 'application/json', 'x-region': 'ap-northeast-2', ...headers };
   if (auth) h.Authorization = `Bearer ${await token()}`;
   const r = await fetch(`${BASE}${path}`, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   let j = null;
@@ -81,6 +80,7 @@ async function apply(kv) {
     }
   } finally { applying = false; }
   if (kv.beat) info.beat = kv.beat.value;
+  info.vault = kv.keyvault ? kv.keyvault.value : null;
   info.at = Date.now();
   if (changed) {
     const data = {};
@@ -102,6 +102,28 @@ export async function pull() {
     await apply(kv);
     return kv;
   } catch (e) { info.err = e.message; hooks.status(); return null; } finally { busy = false; }
+}
+
+// 실전 키 금고(암호문만 서버에): 이 계정 행만 쓰고 지울 수 있음(서버 규칙으로 keyvault만 허용)
+const uidOf = () => { try { return JSON.parse(atob(sess.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch { return null; } };
+export const email = () => (sess ? sess.email : '');
+export const vault = () => info.vault || null;
+export async function putVault(box) {
+  await token();
+  await http('/rest/v1/kv?on_conflict=user_id,key', { method: 'POST', auth: true, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: { user_id: uidOf(), key: 'keyvault', value: box, rev: 1 } });
+  info.vault = box;
+  hooks.status && hooks.status();
+}
+export async function delVault() {
+  await http('/rest/v1/kv?key=eq.keyvault', { method: 'DELETE', auth: true, headers: { Prefer: 'return=minimal' } });
+  info.vault = null;
+}
+// 서버 로그인 비밀번호가 맞는지(금고 잠글 때)
+export async function checkPassword(pw) {
+  if (!sess) throw new Error('먼저 24시간 서버에 로그인하세요');
+  const t = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: sess.email, password: pw } });
+  keep(t, sess.email);
+  return true;
 }
 
 export async function get(path) { return http(path, { auth: true }); }

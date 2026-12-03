@@ -66,14 +66,14 @@ export async function saveKv(uid: string, before: Record<string, Row>, after: Re
 //    · 배포할 때 넣어 둔 커밋(아래 import)이 기본
 //    · 앱을 올릴 때 같이 올라가는 server.json의 커밋이 다르면, 그 커밋의 앱 코드를 받아 바꿔 씀(5분마다 확인)
 //      → 앱 엔진을 고치면 서버도 다시 배포 없이 같은 코드로. 받기·실행에 실패하면 기본 코드 그대로
-const BUNDLED = 'ade5344ebb8b5c19615cdd11d20d4926eae8324b';
-import * as store0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/store.js';
-import * as state0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/state.js';
-import * as strategy0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/strategy.js';
-import * as bybit0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/bybit.js';
-import * as paper0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/paper.js';
-import * as engine0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/engine.js';
-import * as analysis0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@ade5344ebb8b5c19615cdd11d20d4926eae8324b/bytedesk/js/analysis.js';
+const BUNDLED = '4b054845550fa39d16eeb915207085483566777b';
+import * as store0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/store.js';
+import * as state0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/state.js';
+import * as strategy0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/strategy.js';
+import * as bybit0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/bybit.js';
+import * as paper0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/paper.js';
+import * as engine0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/engine.js';
+import * as analysis0 from 'https://cdn.jsdelivr.net/gh/matkang/goldbot@4b054845550fa39d16eeb915207085483566777b/bytedesk/js/analysis.js';
 const M0 = { commit: BUNDLED, how: 'bundled', store: store0, state: state0, strategy: strategy0, bybit: bybit0, paper: paper0, engine: engine0, analysis: analysis0, market: bybit0.createMarket('live') };
 const PIN_URL = 'https://matkang.github.io/goldbot/bytedesk/server.json';
 const ORDER = ['ind', 'store', 'strategy', 'bybit', 'state', 'paper', 'analysis', 'engine'];

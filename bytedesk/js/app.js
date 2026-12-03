@@ -7,6 +7,7 @@ import * as sync from './sync.js';
 import * as bt from './backtest.js';
 import * as cw from './closewatch.js';
 import * as cloud from './cloud.js';
+import * as kv from './keyvault.js';
 import * as sfx from './sfx.js';
 import * as act from './actions.js';
 import { COINS, short, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES } from './strategy.js';
@@ -14,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -27,6 +28,7 @@ const ui = {
   pct: store.lsGet('pct', 10),
   tp: store.lsGet('tp', 10),
   sl: store.lsGet('sl', 0),
+  passed: store.lsGet('passed', {}), // 패스한 회의 판정: 코인 → 판정 시각(decidedAt)
   mode: 'office', // 앱을 열면 항상 사무실부터
   busy: false,
 };
@@ -34,7 +36,8 @@ let chart = null;
 let officeView = null;
 const tfCache = {};
 // 주문 칸 기본값(배율·비중·익절)과 차트 지표 표시는 기기 연동으로 같이 씀
-function savePrefs() { store.set('prefs', { lev: ui.lev, pct: ui.pct, tp: ui.tp, sl: ui.sl, ind: ui.ind }).catch(() => {}); }
+function savePrefs() { store.set('prefs', { lev: ui.lev, pct: ui.pct, tp: ui.tp, sl: ui.sl, ind: ui.ind, passed: ui.passed }).catch(() => {}); }
+const isPassed = (sym, m) => !!(m && ui.passed && ui.passed[sym] === m.decidedAt);
 ui.tf = store.lsGet('tf', '5');
 ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
 let pub = null;
@@ -618,6 +621,11 @@ function renderPosBox() {
   const age = m ? Date.now() - (m.decidedAt || 0) : 0;
   const ago = m ? (age < 60e3 ? '방금' : age < 3600e3 ? `${Math.floor(age / 60e3)}분 전` : `${Math.floor(age / 3600e3)}시간 전`) : '';
   const stale = age > 30 * 60e3; // 30분 넘은 판정으로는 진입 버튼을 안 보임
+  const passed = isPassed(ui.sym, m);
+  if (!p && m && m.plan && passed) {
+    vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">패스</b><span>회의 판정(${ago}) ${m.final === 'long' ? '롱' : '숏'} — 이번 판정은 넘겼어요</span></div></div><button type="button" class="btn ghost" data-act="unpass">되돌리기</button>`;
+    return;
+  }
   if (!p && m && m.plan) d = { label: `회의 판정(${ago}) · 아직 진입 안 함`, side: m.final, entry: m.plan.entry, sl: m.plan.sl, tp: m.plan.tp };
   else if (!p && m) {
     vm.innerHTML = `<div class="pbox v-flat"><div class="pbox-h"><b class="pbox-side">관망</b><span>회의 판정(${ago}) · ${esc(m.summary)}</span></div></div>`;
@@ -631,14 +639,14 @@ function renderPosBox() {
     const cls = lp.upl >= 0 ? 'up' : 'down';
     const fmAdd = S.settings.auto.follow || 'paper';
     const autoAdd = fmAdd === 'all' || (fmAdd === 'paper' && S.mode === 'paper');
-    const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd;
+    const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd && !passed;
     extra = `<div class="pnlcard ${cls}"><div class="pnl-h">손익 현황${S.mode === 'paper' ? ' <span class="tag">모의</span>' : ''}</div>
       <div class="pnl-row">
         <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
         <div><small>넣은 금액</small><b>${usd(p.im)}</b></div>
         <div class="${cls}" id="pnlusdc"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
         <div class="${cls}" id="pboxnow"><small>손익률</small><b id="pnlpct">${signed(lp.roe, 2)}%</b></div>
-      </div></div>${canAdd ? `<button type="button" class="btn big ${p.side}" data-act="follow">회의 판정(${ago})대로 추가 매수 (${p.side === 'long' ? '롱' : '숏'})</button>
+      </div></div>${canAdd ? `<div class="follow-row"><button type="button" class="btn big ${p.side}" data-act="follow">회의 판정(${ago})대로 추가 매수 (${p.side === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
       <p class="dim small center">증거금 ${ui.pct}% 더 넣고, 익절·손절을 이번 판정(지금 가격 기준, 익절 2 : 손절 1)으로 다시 걸어요</p>` : ''}`;
   } else {
     const t = S.tickers[ui.sym];
@@ -647,7 +655,7 @@ function renderPosBox() {
     d.mv = mv;
     const fm = S.settings.auto.follow || 'paper';
     const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
-    extra = autoOn ? '' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button>
+    extra = autoOn ? '' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<div class="follow-row"><button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
       <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 % 거리 그대로 지금 가격 기준으로 걸려요</p>`;
     if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
@@ -712,7 +720,7 @@ async function drawChart() {
     if (sym !== ui.sym) return;
   }
   const m = S.meets[sym] || null;
-  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan ? m.plan : null });
+  chart.set(bars, posOf(sym), { on: ui.ind, tf: ui.tf, plan: m && m.plan && !isPassed(sym, m) ? m.plan : null });
 }
 
 function updateRoe() {
@@ -854,6 +862,16 @@ async function onTradeClick(e) {
       if (ok) guard(() => act.openManual({ sym: ui.sym, side: ui.side, pct: ui.pct, lev: ui.lev, tpPct: ui.tp, slPct: ui.sl }), '주문했어요');
       break;
     }
+    case 'pass': case 'unpass': {
+      const m = S.meets[ui.sym];
+      if (!m) break;
+      ui.passed = { ...(ui.passed || {}) };
+      if (b.dataset.act === 'pass') ui.passed[ui.sym] = m.decidedAt; else delete ui.passed[ui.sym];
+      store.lsSet('passed', ui.passed); savePrefs();
+      if (b.dataset.act === 'pass') { log('info', ui.sym, `${short(ui.sym)} 회의 판정(${m.final === 'long' ? '롱' : '숏'}) 패스`); toast('이번 판정은 패스했어요'); }
+      renderTrade();
+      break;
+    }
     case 'follow': {
       const m = S.meets[ui.sym] || null;
       if (!m || !m.plan) return;
@@ -928,7 +946,7 @@ const RENDER = {
     const el = screenBody('settings');
     el.innerHTML = `<nav class="menu">
       <button type="button" data-go="paper"><b>모의 투자</b><span>${S.mode === 'paper' ? '사용 중 · ' : ''}시작 금액·초기화</span></button>
-      <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : '연결 안 됨'}</span></button>
+      <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : cloud.enabled() && cloud.vault() ? '연결 안 됨 · 🔑 다른 기기 키 있음' : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드·프로 모드 설정</b><span>배율·비중·익절·추가 진입·자동 손절</span></button>
       <button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : '폰·패드를 꺼도 모의 투자·오토 모드가 계속 돌아요'}</span></button>
       <button type="button" data-go="sync"><b>기기 연동 (아이폰·아이패드)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '연결 안 됨'}</span></button>
@@ -970,6 +988,29 @@ const RENDER = {
 
   keys() {
     const el = screenBody('keys');
+    const cl = cloud.enabled();
+    const vb = cl ? cloud.vault() : null;
+    const pwField = (id, label = '서버 로그인 비밀번호') => `<label class="lbl" for="${id}">${label}</label><input id="${id}" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">`;
+    // 다른 기기와 연동 카드
+    let syncCard = '';
+    if (!cl) syncCard = '<section class="card"><div class="card-h"><b>🔑 다른 기기와 연동</b></div><p class="dim small">설정 → 24시간 서버에 로그인하면, 한 기기에서 넣은 실전 키를 폰·패드에서 비밀번호만으로 받아 쓸 수 있어요.</p></section>';
+    else if (S.key && vb && vb.hint === kv.hintOf(S.key.apiKey)) {
+      syncCard = `<section class="card"><div class="card-h"><b>🔑 다른 기기와 연동</b><span class="tag">연동됨</span></div>
+        <p class="dim small">이 키(${esc(vb.hint)})가 서버 로그인 비밀번호로 잠겨 서버에 올라가 있어요(${new Date(vb.at).toLocaleDateString('ko-KR')}). 다른 기기에서 설정 → 실전 바이비트 연결 → 비밀번호만 넣으면 연결돼요.</p>
+        <button type="button" class="btn danger" data-act="vdel">서버에서 지우기</button></section>`;
+    } else if (S.key) {
+      syncCard = `<section class="card"><div class="card-h"><b>🔑 다른 기기와 연동</b></div>
+        <p class="dim small">이 기기는 비밀 키를 꺼낼 수 없게 저장해서, 연동하려면 <b>API Secret을 한 번만 더</b> 넣어야 해요. 서버 로그인 비밀번호로 이 기기에서 잠근 뒤 암호문만 올려요 — 서버도 내용을 못 봐요.</p>
+        ${vb ? `<p class="dim small">⚠ 서버에 다른 키(${esc(vb.hint)})가 있어요. 연동하면 이 키로 바뀌어요.</p>` : ''}
+        <label class="lbl" for="vs">API Secret</label><input id="vs" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        ${pwField('vp')}
+        <button type="button" class="btn primary" data-act="vup">다른 기기와 연동하기</button></section>`;
+    }
+    const doUpload = async (apiKey, secret, env, pw) => {
+      await cloud.checkPassword(pw);
+      await cloud.putVault(await kv.seal(pw, { apiKey, secret, env }));
+      log('info', null, `실전 키 연동 — 다른 기기에서 받을 수 있어요(${kv.hintOf(apiKey)})`);
+    };
     if (S.key) {
       const k = S.key;
       el.innerHTML = `<section class="card">
@@ -977,24 +1018,53 @@ const RENDER = {
         <p class="dim">API 키 ${esc(k.apiKey.slice(0, 4))}••••${esc(k.apiKey.slice(-3))} · 연결 ${new Date(k.at).toLocaleDateString('ko-KR')}</p>
         <p class="dim">권한: ${esc((k.perms && k.perms.contract || []).join(', ') || '-')}</p>
         ${k.perms && k.perms.expires ? `<p class="dim">키 만료: ${esc(new Date(k.perms.expires).toLocaleDateString('ko-KR'))}</p>` : ''}
-        <p class="dim">비밀 키는 이 기기 안에 꺼낼 수 없는 형태로만 저장돼 있어요. 앱도 원문을 다시 볼 수 없고, 바이비트 말고 다른 곳으로 보내지 않아요.</p>
-        <button type="button" class="btn danger" data-act="disc">연결 해제</button></section>`;
+        <p class="dim">비밀 키는 이 기기 안에 꺼낼 수 없는 형태로만 저장돼 있어요. 앱도 원문을 다시 볼 수 없어요.</p>
+        <button type="button" class="btn danger" data-act="disc">연결 해제</button></section>${syncCard}`;
       el.onclick = async (e) => {
-        if (!e.target.closest('[data-act="disc"]')) return;
-        if (S.run && S.run.on) { toast('오토 모드를 먼저 멈춰주세요', true); return; }
-        if (await confirmSheet('연결 해제', ['이 기기에서 키를 지워요. 바이비트에서도 키를 지우면 더 안전해요.'], '해제', true)) {
-          await bybit.disconnectKey();
-          await setKey(null);
-          toast('연결을 해제했어요');
-          RENDER.keys();
+        const b = e.target.closest('[data-act]');
+        if (!b) return;
+        if (b.dataset.act === 'vup') {
+          const sec = $('#vs').value; const pw = $('#vp').value;
+          if (!sec || !pw) { toast('API Secret과 비밀번호를 넣어주세요', true); return; }
+          let ok = false;
+          await guard(async () => {
+            const key2 = await bybit.connectKey(k.apiKey, sec, k.env || 'live'); // 이 Secret이 이 키와 맞는지 바이비트로 확인
+            S.key = key2;
+            await doUpload(k.apiKey, sec, k.env || 'live', pw);
+            ok = true;
+          }, '다른 기기와 연동했어요');
+          const vs = $('#vs'); if (vs) vs.value = '';
+          const vp = $('#vp'); if (vp) vp.value = '';
+          if (ok) RENDER.keys();
+        } else if (b.dataset.act === 'vdel') {
+          if (await confirmSheet('서버에서 지울까요?', ['서버에 올린 잠긴 키를 지워요. 이미 받아 둔 기기는 그대로 연결돼 있어요.'], '지우기', true)) {
+            await guard(() => cloud.delVault(), '서버에서 지웠어요');
+            RENDER.keys();
+          }
+        } else if (b.dataset.act === 'disc') {
+          if (S.run && S.run.on && S.run.env !== 'paper') { toast('오토 모드를 먼저 멈춰주세요', true); return; }
+          if (await confirmSheet('연결 해제', ['이 기기에서 키를 지워요. 바이비트에서도 키를 지우면 더 안전해요.'], '해제', true)) {
+            const hadVault = cl && vb && vb.hint === kv.hintOf(k.apiKey);
+            await bybit.disconnectKey();
+            await setKey(null);
+            toast('연결을 해제했어요');
+            if (hadVault && await confirmSheet('서버에 올린 키도 지울까요?', ['지우면 다른 기기에서 더는 받을 수 없어요. 이미 받은 기기는 그대로예요.'], '서버에서도 지우기', true)) await guard(() => cloud.delVault(), '서버에서도 지웠어요');
+            RENDER.keys();
+          }
         }
       };
       return;
     }
-    el.innerHTML = `<section class="card">
+    const fromVault = vb ? `<section class="card guide"><div class="card-h"><b>🔑 다른 기기에서 올린 키가 있어요</b><span class="tag">${esc(vb.hint)}</span></div>
+        <p class="dim small">${new Date(vb.at).toLocaleDateString('ko-KR')}에 올린 키예요. 서버 로그인 비밀번호(${esc(cloud.email() || '')})를 넣으면 이 기기에서 풀어서 바로 연결해요.</p>
+        ${pwField('gp')}
+        <button type="button" class="btn primary big" data-act="vget">비밀번호로 받아서 연결</button></section>` : '';
+    el.innerHTML = `${fromVault}<section class="card">
+      ${vb ? '<div class="card-h"><b>또는 직접 넣기</b></div>' : ''}
       <p class="dim">실전 매매용이에요. 모의 투자는 키 없이 위쪽 <b>모의</b> 버튼으로 바로 할 수 있어요.</p>
       <label class="lbl" for="ak">API Key</label><input id="ak" autocomplete="off" autocapitalize="off" spellcheck="false">
       <label class="lbl" for="as">API Secret</label><input id="as" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+      ${cl ? `<label class="field sw"><span>다른 기기와 연동(폰·패드에서 비밀번호로 받기)</span><input type="checkbox" id="async" checked></label><div id="aspw">${pwField('ap')}</div>` : ''}
       <button type="button" class="btn primary big" data-act="connect">실전 계정 연결하기</button>
     </section>
     <section class="card guide">
@@ -1008,21 +1078,52 @@ const RENDER = {
         <li>단방향(One-Way) 포지션 모드에서 동작해요.</li>
       </ol>
     </section>`;
+    const sw = $('#async');
+    if (sw) sw.onchange = () => { $('#aspw').hidden = !sw.checked; };
+    const afterConnect = async (key) => {
+      S.key = key;
+      if (await confirmSheet('실전으로 바꿀까요?', ['지금은 모의 투자 중이에요. 실전으로 바꾸면 실제 돈으로 주문돼요.'], '실전으로 바꾸기')) await setMode('live');
+      else { renderStrip(); go('settings'); }
+    };
     el.onclick = async (e) => {
-      if (!e.target.closest('[data-act="connect"]')) return;
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
       if (!(await store.durable())) { toast('이 브라우저는 저장소가 막혀 있어요(사생활 보호 모드?)', true); return; }
+      if (b.dataset.act === 'vget') {
+        const pw = $('#gp').value;
+        if (!pw) { toast('서버 로그인 비밀번호를 넣어주세요', true); return; }
+        let key = null;
+        b.disabled = true;
+        await guard(async () => {
+          const box = cloud.vault();
+          const d = await kv.unseal(pw, box);
+          key = await bybit.connectKey(d.apiKey, d.secret, d.env || 'live');
+          log('info', null, `실전 바이비트 계정 연결 — 다른 기기에서 연동한 키(${kv.hintOf(d.apiKey)})`);
+        }, '연결했어요');
+        $('#gp').value = '';
+        b.disabled = false;
+        if (key) await afterConnect(key);
+        return;
+      }
+      if (b.dataset.act !== 'connect') return;
       const ak = $('#ak').value;
       const as = $('#as').value;
+      const wantSync = sw && sw.checked;
+      const pw = wantSync ? $('#ap').value : '';
+      if (wantSync && !pw) { toast('다른 기기와 연동하려면 서버 로그인 비밀번호를 넣어주세요(연동 안 하려면 끄기)', true); return; }
+      if (wantSync) { try { await cloud.checkPassword(pw); } catch (err) { toast(err.message, true); return; } }
       let key = null;
       await guard(async () => {
         key = await bybit.connectKey(ak, as, 'live');
-        $('#as').value = '';
-        S.key = key;
         log('info', null, '실전 바이비트 계정 연결');
       }, '연결했어요');
+      if (key && wantSync) {
+        try { await doUpload(key.apiKey, as, 'live', pw); toast('연결했어요 · 다른 기기와도 연동했어요'); } catch (err) { toast(`연결은 됐는데 연동은 못 했어요 — ${err.message}`, true); }
+      }
       if (!key) return;
-      if (await confirmSheet('실전으로 바꿀까요?', ['지금은 모의 투자 중이에요. 실전으로 바꾸면 실제 돈으로 주문돼요.'], '실전으로 바꾸기')) await setMode('live');
-      else { renderStrip(); go('settings'); }
+      $('#as').value = '';
+      if ($('#ap')) $('#ap').value = '';
+      await afterConnect(key);
     };
   },
 
@@ -1776,8 +1877,8 @@ async function onRemote(d) {
   S.meets = data.meets || {};
   if (data.prefs) {
     const p = data.prefs;
-    Object.assign(ui, { lev: p.lev ?? ui.lev, pct: p.pct ?? ui.pct, tp: p.tp ?? ui.tp, sl: p.sl ?? ui.sl, ind: p.ind || ui.ind });
-    ['lev', 'pct', 'tp', 'sl', 'ind'].forEach((k) => store.lsSet(k, ui[k]));
+    Object.assign(ui, { lev: p.lev ?? ui.lev, pct: p.pct ?? ui.pct, tp: p.tp ?? ui.tp, sl: p.sl ?? ui.sl, ind: p.ind || ui.ind, passed: p.passed || ui.passed });
+    ['lev', 'pct', 'tp', 'sl', 'ind', 'passed'].forEach((k) => store.lsSet(k, ui[k]));
   }
   if (data.paper) paper.adopt(data.paper);
   remoteMode = d.mode || null;
@@ -1870,7 +1971,7 @@ async function boot() {
 }
 
 // 칸에 숫자가 다 안 들어가면 '…'로 자르지 않고 글자를 조금씩 줄여서 다 보이게(줄 높이는 그대로 → 화면 안 흔들림)
-const FIT_SEL = '.vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
+const FIT_SEL = '.coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
 function fitOne(el) {
   const w = el.clientWidth;
   if (!w || !el.isConnected) return;

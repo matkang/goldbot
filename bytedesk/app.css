@@ -394,3 +394,11 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 #closealert .ca-lines p { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 /* 내 거래 결과: 회의 콘솔처럼 안에서 스크롤 */
 .res-scroll { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* 판정대로 진입 | 패스 */
+.follow-row { display: grid; grid-template-columns: minmax(0, 1fr) 5.2em; gap: 8px; align-items: stretch; }
+.follow-row .btn.big { width: auto; }
+.btn.pass { background: #2a2a4a; color: #c9cae8; border-color: #4a4a7a; }
+/* 코인 칸: 5개를 같은 크기로 한 줄에(옆 스크롤 없음) */
+.coin-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; overflow: visible; padding-bottom: 0; }
+.coin-row .chip { width: 100%; min-width: 0; height: 54px; padding: 6px 2px; justify-content: center; overflow: hidden; }
+.coin-row .croe { display: block; width: 100%; text-align: center; white-space: nowrap; overflow: hidden; }

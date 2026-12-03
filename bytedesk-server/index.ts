@@ -35,11 +35,31 @@ function events(before: any, after: any, srcOf: (x: any) => string, short: (s: s
     if (!o || o.side !== p.side) out.push(`🔔 [모의] ${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 진입 · ${p.lev}배 · 증거금 ${fmtN(im)} USDT · ${SRC[srcOf({ symbol: sym, openedAt: p.openedAt, at: Date.now() })] || '수동'}${p.tp ? ` · 익절 ${p.tp}` : ''}${p.sl ? ` · 손절 ${p.sl}` : ''}`);
     else if (p.size > o.size * 1.001) out.push(`➕ [모의] ${short(sym)} ${p.side === 'long' ? '롱' : '숏'} 추가 진입 · 증거금 합계 ${fmtN(im)} USDT`);
   }
-  if (runBefore && runBefore.on && runAfter && !runAfter.on) {
-    const why = (logs.find((l: any) => /오토 모드 멈춤/.test(l.text)) || {}).text || '오토 모드 멈춤';
-    out.push(`⏹ ${why}`);
-  }
   return out;
+}
+
+// 오토 시작·멈춤 알림: 마지막으로 알린 상태(notify.last_run = 켜진 오토의 시작 시각, 꺼짐 0)와 비교 → 앱에서 켜든 서버가 멈추든 한 번씩만
+const TFN: Record<string, string> = { 1: '1분', 5: '5분', 15: '15분', 60: '1시간' };
+async function runAlert(uid: string, n: any, run: any, logs: any[], settings: any, short: (s: string) => string) {
+  const cur = run && run.on ? (Number(run.startedAt) || 1) : 0;
+  const last = n.last_run === null || n.last_run === undefined ? null : Number(n.last_run);
+  if (last === cur) return;
+  await putNotify(uid, { last_run: cur });
+  if (last === null) return; // 처음엔 지금 상태만 기록
+  const o = n.opts || {};
+  if (cur) {
+    if (o.open === false) return;
+    const a = (settings && settings.auto) || {};
+    const src = a.source || 'rule';
+    const how = src === 'rule' ? `규칙 ${TFN[a.tf || '5']}봉` : src === 'office' ? `회의 ${TFN[a.tf || '5']}마다` : `규칙 ${TFN[a.tf || '5']}봉 + 회의 ${TFN[a.officeTf || '15']}마다`;
+    const hours = Math.round(((Number(run.until) || 0) - (Number(run.startedAt) || 0)) / 3600e3);
+    const add = (a.addMax ?? 3) > 0 ? ` · 같은 방향 추가 매수 최대 ${a.addMax ?? 3}회(${a.addGapMin ?? 15}분 간격)` : '';
+    await tgSend(n, `▶ 오토 모드 시작 — ${(run.symbols || []).map(short).join('·')} · ${how} · 최대 ${run.maxTrades}회 · ${hours}시간${add}`);
+  } else {
+    if (o.close === false) return;
+    const why = ((logs || []).find((l: any) => /오토 모드 멈춤/.test(l.text)) || {}).text || '오토 모드 멈춤';
+    await tgSend(n, `⏹ ${why}`);
+  }
 }
 
 async function dailySummary(uid: string, n: any, st: any, run: any) {
@@ -139,6 +159,7 @@ async function processUser(uid: string) {
       const ev = events(paperBefore, st2, srcOf, strategy.short, state.S.logs || [], runBefore, state.S.run)
         .filter((t) => (t.startsWith('🔔') || t.startsWith('➕') ? o.open !== false : o.close !== false));
       for (const t of ev) await tgSend(n, t);
+      await runAlert(uid, n, state.S.run, state.S.logs || [], state.S.settings, strategy.short);
       if (n.down_alert_at) { await tgSend(n, '✅ 바이트데스크 서버가 다시 정상으로 돌아가요'); await putNotify(uid, { down_alert_at: null }); }
       if (o.daily !== false) await dailySummary(uid, n, st2, state.S.run);
     }
@@ -257,6 +278,9 @@ async function actHandler(req: Request) {
       }
     }, () => set, MM);
     try { await syncPaperTrades(uid, MM.paper.state(), (x: any) => MM.state.srcOf(x)); } catch { /* 다음 처리 때 */ }
+    if (ops.some((o) => o.op === 'run')) {
+      try { const n = await getNotify(uid); if (n && n.tg_token && n.tg_chat) await runAlert(uid, n, MM.state.S.run, MM.state.S.logs || [], MM.state.S.settings, MM.strategy.short); } catch { /* 알림 실패는 무시 */ }
+    }
     const kv = await loadKv(uid);
     return json({ ok: true, results, kv, ...tgOut });
   } catch (e) {
