@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.2';
+const VERSION = '2.8.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -40,6 +40,12 @@ function savePrefs() { store.set('prefs', { lev: ui.lev, pct: ui.pct, tp: ui.tp,
 // 이 기기 이름표(실전 오토를 어느 기기가 돌리는지 구분)
 const DEVICE_ID = (() => { let id = store.lsGet('deviceId', null); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)); store.lsSet('deviceId', id); } return id; })();
 const DEVICE_NAME = (() => { const u = navigator.userAgent || ''; if (/iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return '아이패드'; if (/iPhone/.test(u)) return '아이폰'; if (/Android/.test(u)) return '안드로이드'; return '컴퓨터'; })();
+// 오토가 맡은 코인: 왜 아직 안 들어갔는지(가장 최근 판단 기록) 보여줌
+function autoWhy(sym) {
+  const l = (S.logs || []).find((x) => x.sym === sym && Date.now() - x.t < 10 * 60e3 && /건너뜀|안 함|안 넣음|기다/.test(x.text));
+  const why = l ? `<b>오토가 지금 안 들어가는 이유</b><br>${esc(l.text.replace(/^\[[^\]]+\]\s*/, ''))} (${Math.max(0, Math.round((Date.now() - l.t) / 60e3))}분 전)` : '오토 모드가 이 코인을 맡고 있어요 — 조건이 맞으면 알아서 들어가요';
+  return `<p class="dim small center autowhy">${why}</p>`;
+}
 const isPassed = (sym, m) => !!(m && ui.passed && ui.passed[sym] === m.decidedAt);
 ui.tf = store.lsGet('tf', '5');
 ui.ind = store.lsGet('ind', { ma20: true, bb: true, vol: true });
@@ -700,7 +706,7 @@ function renderPosBox() {
     const fm = S.settings.auto.follow || 'paper';
     const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
     const autoSym = !!(S.run && S.run.on && (S.run.env || 'paper') === S.mode && (S.run.symbols || []).includes(ui.sym));
-    extra = autoOn ? '' : autoSym ? '<p class="dim small center">오토 모드가 이 코인을 맡고 있어서 판정 진입 버튼은 숨겼어요 — 오토가 조건을 확인하고 알아서 들어가요</p>' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<div class="follow-row"><button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
+    extra = autoOn ? '' : autoSym ? autoWhy(ui.sym) : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<div class="follow-row"><button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
       <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 % 거리 그대로 지금 가격 기준으로 걸려요</p>`;
     if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
