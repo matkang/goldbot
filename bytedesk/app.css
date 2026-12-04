@@ -18,7 +18,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
+html, body { margin: 0; background: var(--bg); color: var(--text); overflow-x: clip; overscroll-behavior: none; } /* 화면 전체가 옆으로 밀리거나 끝에서 고무줄처럼 튕기지 않게 */
 body {
   font: 15px/1.5 Galmuri11, -apple-system, 'Apple SD Gothic Neo', system-ui, sans-serif;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 20px) env(safe-area-inset-left);
