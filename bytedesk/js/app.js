@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.4';
+const VERSION = '2.8.5';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -86,6 +86,7 @@ async function onPosClosed(list, whileAway) {
       cloud.command([{ op: 'tgEvent', kind: 'close', key: `close|${x.sym}|${h ? h.at : x.o.openedAt}|${x.full ? 'f' : x.o.size}`, text: `${icon} [실전] ${lines[i]}` }]).catch(() => {});
     });
   }
+  if (S.mode === 'live' && cloud.enabled() && cloud.liveSrv() && cloud.liveSrv().on) cloud.command([{ op: 'liveNow' }]).catch(() => {}); // 서버가 바로 살펴 텔레그램(숫자는 서버가 실전 계좌에서)
   sfx.play(liq ? 'liq' : sum >= 0 ? 'win' : 'loss');
   const title = whileAway ? '앱이 꺼져 있는 동안 포지션이 닫혔어요' : '포지션이 닫혔어요';
   // '오토 모드를 켰어요'처럼 아래쪽 알림으로(직접 닫은 건 짧게, 나머진 6초)
@@ -100,7 +101,7 @@ async function onPosOpened(list, whileAway) {
   const SRC = { rule: '규칙', office: '회의', manual: '수동' };
   const lines = list.map((x) => {
     const p = S.positions.find((q) => q.symbol === x.sym) || x.n;
-    const src = srcOf({ symbol: x.sym, openedAt: x.n.openedAt, at: Date.now() });
+    const src = x.add ? srcOf({ symbol: x.sym, at: Date.now() + 5000, from: (x.o && (x.o.szAt || x.o.seenAt)) || 0 }) : srcOf({ symbol: x.sym, openedAt: x.n.openedAt, seenAt: x.n.seenAt, at: Date.now() });
     const side = x.n.side === 'long' ? '롱' : '숏';
     return `${short(x.sym)} ${side} ${x.add ? '추가 진입' : '진입'} · ${p.lev}배 · 증거금 ${money(p.im || (p.size * p.avg) / p.lev)} ${unit()} · ${SRC[src] || '수동'}`;
   });
@@ -108,6 +109,7 @@ async function onPosOpened(list, whileAway) {
   if (S.mode === 'live' && cloud.enabled() && !(cloud.liveSrv() && cloud.liveSrv().on)) {
     list.forEach((x, i) => cloud.command([{ op: 'tgEvent', kind: 'open', key: `open|${x.sym}|${x.n.seenAt || x.n.openedAt}|${x.n.size}`, text: `${x.add ? '➕' : '🔔'} [실전] ${lines[i]}` }]).catch(() => {}));
   }
+  if (S.mode === 'live' && cloud.enabled() && cloud.liveSrv() && cloud.liveSrv().on) cloud.command([{ op: 'liveNow' }]).catch(() => {});
   const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
   toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
   sfx.play('open');
@@ -652,6 +654,15 @@ function renderTools() {
 // 차트 아래 박스: 포지션이 있으면 평단·손절·목표 + 별도 손익 칸(진입 시각·넣은 금액·손익 $·손익 %),
 // 없으면 마지막 회의 판정(진입·손절·목표와 진입가 대비 현재 %)
 const usd = (v, sign = false) => `${sign ? (v >= 0 ? '+' : '-') : (v < 0 ? '-' : '')}$${money(Math.abs(v))}`;
+// 진입 시각: 실전 바이비트 createdTime은 예전 값(그 코인을 처음 거래한 때)일 때가 있어
+// 오토가 연 거래면 그 시각, 아니면 이 기기가 처음 본 때를 씀
+function openedAtOf(p) {
+  if (S.mode !== 'live') return p.openedAt;
+  const t = S.run && S.run.trades && S.run.trades[p.symbol];
+  if (t && t.side === p.side && t.openedAt) return t.openedAt;
+  const seen = cw.seenAt(p.symbol);
+  return seen && (!p.openedAt || seen > p.openedAt) ? seen : p.openedAt;
+}
 function whenText(ms) {
   if (!ms) return '-';
   const d = new Date(ms);
@@ -693,7 +704,7 @@ function renderPosBox() {
     const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd && !passed && !autoManaged;
     extra = `<div class="pnlcard ${cls}"><div class="pnl-h">손익 현황${S.mode === 'paper' ? ' <span class="tag">모의</span>' : ''}</div>
       <div class="pnl-row">
-        <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
+        <div><small>진입 시각</small><b>${whenText(openedAtOf(p))}</b></div>
         <div><small>넣은 금액</small><b>${usd(p.im)}</b></div>
         <div class="${cls}" id="pnlusdc"><small>손익 금액</small><b id="pnlusd">${usd(lp.upl, true)}</b></div>
         <div class="${cls}" id="pboxnow"><small>손익률</small><b id="pnlpct">${signed(lp.roe, 2)}%</b></div>

@@ -1,7 +1,7 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
-// 바이트데스크 서버 — /bd/tick(1분마다, 크론) · /bd/act(앱 명령, 로그인 필요) · /bd/signup(계정 만들기) · /bd/health
+// 바이트데스크 서버 — /bd/tick(1분마다, 크론) · /bd/watch(15초마다) · /bd/act(앱 명령, 로그인 필요) · /bd/signup(계정 만들기) · /bd/health
 import { rest, secret, mods, modsErr, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades } from './core.ts';
-import { processLive, tgCommands, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, MAX_LEV } from './live.ts';
+import { processLive, watchLive, liveClient, tgCommands, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, MAX_LEV } from './live.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
@@ -217,6 +217,19 @@ async function tickHandler(req: Request) {
   return json({ ok: true, users: users.length, out, region: Deno.env.get('SB_REGION') || null, commit: (await mods()).commit });
 }
 
+// 15초마다(크론): 실전 포지션만 가볍게 살펴 진입·종료를 바로 텔레그램으로
+async function watchHandler(req: Request) {
+  const key = req.headers.get('x-cron-key');
+  if (!key || key !== (await secret('cron'))) return json({ error: 'forbidden' }, 403);
+  const rows = await rest('/rest/v1/live_key?enabled=eq.true&select=user_id');
+  const M = await mods();
+  const out: Record<string, unknown> = {};
+  for (const r of rows) {
+    try { out[r.user_id] = await watchLive(r.user_id, M, await liveClient(r.user_id, M)); } catch (e) { out[r.user_id] = { error: String((e as Error).message || e) }; }
+  }
+  return json({ ok: true, out });
+}
+
 // 앱이 서버에 보내는 명령: 모의 주문·익절손절·초기화, 오토 켜기/끄기, 설정 저장, 회의·기록 합치기, 처음 올리기
 
 
@@ -284,6 +297,10 @@ async function actHandler(req: Request) {
         await delLiveKey(uid);
         await markLive(uid, { on: false });
         tgOut.live = { on: false };
+      } else if (o.op === 'liveNow') {
+        // 앱이 실전 포지션이 바뀐 걸 봤을 때: 서버가 바로 살펴 알림(다음 감시를 기다리지 않음)
+        const MM = await mods();
+        tgOut.watch = await watchLive(uid, MM, await liveClient(uid, MM));
       } else if (o.op === 'liveKeyOn') {
         const row = await getLiveKey(uid);
         if (!row) throw new Error('서버에 맡긴 키가 없어요');
@@ -300,7 +317,7 @@ async function actHandler(req: Request) {
         })));
       }
     }
-    if (ops.length && ops.every((o) => /^tg|^trades$|^liveKey/.test(o.op))) return json({ ok: true, results: [], ...tgOut });
+    if (ops.length && ops.every((o) => /^tg|^trades$|^live/.test(o.op))) return json({ ok: true, results: [], ...tgOut });
     // 처음 올리기: 이 기기 데이터로 서버를 채움(덮어씀)
     const imp = ops.find((o) => o.op === 'import');
     if (imp) {
@@ -382,6 +399,7 @@ Deno.serve(async (req) => {
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
   if (path.endsWith('/tick')) return serial(() => tickHandler(req));
   if (path.endsWith('/act')) return serial(() => actHandler(req));
+  if (path.endsWith('/watch')) return serial(() => watchHandler(req));
   if (path.endsWith('/signup')) return signupHandler(req);
   if (path.endsWith('/health')) {
     const tryC = new URL(req.url).searchParams.get('try'); // 진단: 다른 커밋 앱 코드를 받아 실행만 해 봄(상태는 안 바꿈)

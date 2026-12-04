@@ -22,7 +22,8 @@ export function check(onClose, onOpen) {
     // seenAt: 이 기기가 이 포지션을 처음 본 때(실전 바이비트의 createdTime은 예전 값일 때가 있어 종료 기록 찾기에 씀)
     const o = prev && prev[p.symbol];
     const seenAt = o && o.side === p.side && o.seenAt ? o.seenAt : Date.now();
-    now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, lev: p.lev, openedAt: p.openedAt || 0, seenAt };
+    const szAt = o && o.side === p.side && Math.abs(o.size - p.size) <= o.size * 0.001 ? (o.szAt || seenAt) : Date.now();
+    now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, lev: p.lev, openedAt: p.openedAt || 0, seenAt, szAt };
   }
   store.lsSet(key(), now);
   const wasFirst = first;
@@ -48,3 +49,6 @@ export function check(onClose, onOpen) {
 
 // 모드를 바꿀 때: 그 모드의 마지막 기록과 비교(그사이 닫힌 것도 알림)
 export function resetFirst() { first = true; }
+
+// 이 기기가 이 포지션을 처음 본 때(실전 진입 시각 표시용)
+export function seenAt(sym) { const m = store.lsGet(key(), null); return (m && m[sym] && m[sym].seenAt) || 0; }

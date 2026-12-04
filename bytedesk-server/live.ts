@@ -125,52 +125,11 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
       note = { auto: true };
     }
   }
-  // 실전 진입·종료 알아채기 → 텔레그램 · 끝난 거래 기록
-  const prev = vals.livepos || null;
-  const now: Record<string, any> = {};
-  // seenAt: 서버가 이 포지션을 처음 본 때(바이비트 createdTime은 예전 값일 때가 있어 종료 기록 찾기에 못 씀)
-  for (const p of S.positions) {
-    const o = prev && prev[p.symbol];
-    const seenAt = o && !o.gone && o.side === p.side && o.seenAt ? o.seenAt : Date.now();
-    now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, lev: p.lev, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, openedAt: p.openedAt || 0, im: p.im || 0, seenAt };
-  }
-  let hist: any[] = [];
-  try { hist = await S.client.closedPnl(50); } catch { /* 다음에 */ }
-  const srcOf = (x: any) => state.srcOf(x);
-  try { if (hist.length) await putTrades(hist.map((h: any) => ({ user_id: uid, mode: 'live', sym: h.symbol, at: Math.round(h.at), side: h.side, pnl: h.pnl, roe: h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : null, reason: null, src: srcOf({ symbol: h.symbol, at: h.at }), lev: h.lev, entry: h.entry, exit: h.exit, qty: h.qty, opened_at: null }))); } catch { /* 다음에 */ }
-  if (prev && n && n.tg_chat) {
-    const short = strategy.short;
-    for (const [sym, o] of Object.entries(prev) as [string, any][]) {
-      const c = now[sym];
-      const full = !c || c.side !== o.side;
-      if (!full && !(c.size < o.size * 0.999)) continue;
-      const since = Math.max(o.seenAt || 0, Date.now() - 3 * 86400e3) - 60e3;
-      const h = hist.find((x: any) => x.symbol === sym && x.at >= since);
-      // 바이비트 종료 기록이 아직 안 왔으면 다음 처리 때 다시(최대 3번) — 엉뚱한 예전 기록을 쓰지 않게
-      if (!h && full && !c && (o.gone || 0) < 3) { now[sym] = { ...o, gone: (o.gone || 0) + 1 }; continue; }
-      let reason = '';
-      if (h) {
-        const near = (a: number, b: number) => a && b && Math.abs(a / b - 1) < 0.003;
-        reason = near(h.exit, o.liq) ? '청산' : near(h.exit, o.tp) ? '익절' : near(h.exit, o.sl) ? '손절' : '';
-      }
-      const icon = reason === '청산' ? '💥' : h ? (h.pnl >= 0 ? '🟢' : '🔴') : '🔔';
-      const roe = h && h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : NaN;
-      const txt = `${icon} [실전] ${short(sym)} ${o.side === 'long' ? '롱' : '숏'} ${full ? '포지션이 닫혔어요' : '일부가 닫혔어요'}${reason ? ` · ${reason}` : ''}${h ? ` · 손익 ${sgn(h.pnl)} USDT${Number.isFinite(roe) ? ` (${sgn(roe, 1)}%)` : ''}` : ''}`;
-      await tgOnce(uid, n, 'close', `close|${sym}|${h ? h.at : o.openedAt}|${full ? 'f' : o.size}`, txt);
-    }
-    for (const [sym, c] of Object.entries(now) as [string, any][]) {
-      if (c.gone) continue;
-      const o = prev[sym] && !prev[sym].gone ? prev[sym] : null;
-      const add = o && o.side === c.side && c.size > o.size * 1.001;
-      if (o && o.side === c.side && !add) continue;
-      const src = srcOf({ symbol: sym, openedAt: c.openedAt, at: Date.now() });
-      const txt = `${add ? '➕' : '🔔'} [실전] ${short(sym)} ${c.side === 'long' ? '롱' : '숏'} ${add ? '추가 진입' : '진입'} · ${c.lev}배 · 증거금 ${fmtN(c.im || (c.size * c.avg) / c.lev)} USDT · ${SRC[src] || '수동'}${c.tp ? ` · 익절 ${c.tp}` : ''}${c.sl ? ` · 손절 ${c.sl}` : ''}`;
-      await tgOnce(uid, n, 'open', `open|${sym}|${c.seenAt}|${c.size}`, txt);
-    }
-  }
+  // 끝난 거래 기록(1분마다)
+  try { const hist = await S.client.closedPnl(50); if (hist.length) await putTrades(hist.map((h: any) => ({ user_id: uid, mode: 'live', sym: h.symbol, at: Math.round(h.at), side: h.side, pnl: h.pnl, roe: h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : null, reason: null, src: state.srcOf({ symbol: h.symbol, at: h.at }), lev: h.lev, entry: h.entry, exit: h.exit, qty: h.qty, opened_at: null }))); } catch { /* 다음에 */ }
   // 저장: 실전 오토는 서버가 주인이라 겹치면 최신 기록과 합쳐서(주문을 다시 내지 않음)
   const snap = await snapshot(M);
-  const after: Record<string, any> = { run: snap.run, logs: snap.logs, tags: snap.tags, meets: snap.meets, livepos: now, liveguard: g };
+  const after: Record<string, any> = { run: snap.run, logs: snap.logs, tags: snap.tags, meets: snap.meets, liveguard: g };
   for (let i = 0; i < 5; i += 1) {
     if (await saveKv(uid, before, after)) break;
     const fresh = await loadKv(uid);
@@ -184,7 +143,84 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
     else if (fr && after.run && fr.on === false) after.run.on = false; // 그사이 끄라고 했으면 끔
     before = fresh;
   }
+  // 진입·종료 알림은 오토가 주문한 바로 그 처리에서(다음 1분을 기다리지 않음)
+  try { await watchLive(uid, M, S.client, S.positions, snap.tags); } catch { /* 15초 감시가 다시 봄 */ }
   return note;
+}
+
+// 오토가 붙인 꼬리표로 규칙/회의/수동 구분(실전 createdTime은 예전 값일 수 있어 서버가 처음 본 때 기준)
+function srcFrom(tags: any[], sym: string, lo: number, hi: number) {
+  let best: any = null;
+  for (const t of tags || []) if (t.sym === sym && t.at >= lo && t.at <= hi && (!best || t.at > best.at)) best = t;
+  return best ? best.src : 'manual';
+}
+
+// 실전 포지션 감시(15초마다 · 오토 처리 직후 · 앱이 바뀐 걸 봤을 때): 진입·추가·종료를 알아채 텔레그램으로.
+// 여러 곳에서 동시에 돌아도 livepos를 저장(rev 확인)하는 데 성공한 쪽만 알림을 보냄 → 한 번만, 숫자는 실전 계좌 그대로
+export async function liveClient(uid: string, M: any) {
+  const row = await getLiveKey(uid);
+  if (!row || !row.enabled) return null;
+  const creds = await openServer(row);
+  const key = M.bybit.keyFrom ? await M.bybit.keyFrom(creds.apiKey, creds.secret, 'live') : await M.bybit.connectKey(creds.apiKey, creds.secret, 'live');
+  return M.bybit.createClient(key);
+}
+export async function watchLive(uid: string, M: any, client: any, positions?: any[], tagsNow?: any[]) {
+  if (!client) return { idle: true };
+  const pos = positions || await client.positions();
+  const short = M.strategy.short;
+  let hist: any[] | null = null;
+  const getHist = async () => { if (hist === null) { try { hist = await client.closedPnl(50); } catch { hist = []; } } return hist; };
+  for (let i = 0; i < 4; i += 1) {
+    const kv = await loadKv(uid);
+    const prev = kv.livepos ? (kv.livepos.value as any) : null;
+    const tags = tagsNow || (kv.tags ? (kv.tags.value as any[]) : []);
+    const t = Date.now();
+    const now: Record<string, any> = {};
+    for (const p of pos) {
+      const o = prev && prev[p.symbol] && !prev[p.symbol].gone && prev[p.symbol].side === p.side ? prev[p.symbol] : null;
+      const seenAt = o && o.seenAt ? o.seenAt : t;
+      const szAt = o && Math.abs(o.size - p.size) <= o.size * 0.001 ? (o.szAt || seenAt) : t; // 크기가 마지막으로 바뀐 때
+      now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, lev: p.lev, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, openedAt: p.openedAt || 0, im: p.im || 0, seenAt, szAt };
+    }
+    const msgs: { kind: string; key: string; text: string }[] = [];
+    if (prev) {
+      for (const [sym, o] of Object.entries(prev) as [string, any][]) {
+        const c = now[sym];
+        const full = !c || c.side !== o.side;
+        if (!full && !(c.size < o.size * 0.999)) continue;
+        // 이 포지션 크기가 마지막으로 바뀐 뒤의 종료 기록만(예전 기록으로 알리지 않음)
+        const since = Math.max(o.szAt || o.seenAt || 0, t - 3 * 86400e3) - 30e3;
+        const h = (await getHist()).find((x: any) => x.symbol === sym && x.at >= since);
+        if (!h && full && !c && (o.gone || 0) < 8) { now[sym] = { ...o, gone: (o.gone || 0) + 1 }; continue; } // 기록이 몇 초 늦게 옴 → 다음 감시 때
+        let reason = '';
+        if (h) {
+          const near = (a: number, b: number) => a && b && Math.abs(a / b - 1) < 0.003;
+          reason = near(h.exit, o.liq) ? '청산' : near(h.exit, o.tp) ? '익절' : near(h.exit, o.sl) ? '손절' : '';
+        }
+        const icon = reason === '청산' ? '💥' : h ? (h.pnl >= 0 ? '🟢' : '🔴') : '🔔';
+        const roe = h && h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : NaN;
+        msgs.push({ kind: 'close', key: `close|${sym}|${h ? h.at : o.seenAt}|${full ? 'f' : o.size}`, text: `${icon} [실전] ${short(sym)} ${o.side === 'long' ? '롱' : '숏'} ${full ? '포지션이 닫혔어요' : `일부가 닫혔어요(${o.size}→${c.size})`}${reason ? ` · ${reason}` : ''}${h ? ` · 손익 ${sgn(h.pnl)} USDT${Number.isFinite(roe) ? ` (${sgn(roe, 1)}%)` : ''}` : ''}` });
+      }
+      for (const [sym, c] of Object.entries(now) as [string, any][]) {
+        if (c.gone) continue;
+        const o = prev[sym] && !prev[sym].gone ? prev[sym] : null;
+        const add = o && o.side === c.side && c.size > o.size * 1.001;
+        if (o && o.side === c.side && !add) continue;
+        const src = add ? srcFrom(tags, sym, (o.szAt || o.seenAt) + 1, t + 5000) : srcFrom(tags, sym, t - 5 * 60e3, t + 5000);
+        msgs.push({ kind: 'open', key: `open|${sym}|${c.seenAt}|${c.size}`, text: `${add ? '➕' : '🔔'} [실전] ${short(sym)} ${c.side === 'long' ? '롱' : '숏'} ${add ? `추가 진입(${o.size}→${c.size})` : '진입'} · ${c.lev}배 · 증거금 ${fmtN(c.im || (c.size * c.avg) / c.lev)} USDT · ${SRC[src] || '수동'}${c.tp ? ` · 익절 ${c.tp}` : ''}${c.sl ? ` · 손절 ${c.sl}` : ''}` });
+      }
+    }
+    if (prev && JSON.stringify(prev) === JSON.stringify(now)) return { same: true };
+    if (!(await saveKv(uid, kv, { livepos: now }))) continue; // 다른 곳이 먼저 저장 → 새로 읽어 다시
+    if (msgs.length) {
+      const n = await getNotify(uid);
+      for (const m of msgs) await tgOnce(uid, n, m.kind, m.key, m.text);
+      const h = await getHist();
+      try { if (h.length) await putTrades(h.map((x: any) => ({ user_id: uid, mode: 'live', sym: x.symbol, at: Math.round(x.at), side: x.side, pnl: x.pnl, roe: x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : null, reason: null, src: srcFrom(tags, x.symbol, 0, x.at), lev: x.lev, entry: x.entry, exit: x.exit, qty: x.qty, opened_at: null }))); } catch { /* 다음에 */ }
+    }
+    return { events: msgs.length };
+  }
+  return { busy: true };
 }
 
 // 텔레그램 명령: /stop(오토 멈춤 + 서버 실전 키 쓰기 중지) · /status · /help

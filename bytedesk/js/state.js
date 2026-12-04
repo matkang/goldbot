@@ -67,10 +67,13 @@ export async function tagTrade(sym, src) {
   try { await store.set('tags', S.tags); } catch { /* 무시 */ }
 }
 // 끝난 거래의 출처: 같은 코인에서 그 거래가 열릴 때(모르면 닫힐 때) 이전의 가장 최근 진입 기록
+// 규칙/회의/수동 구분: 진입 직전 오토가 남긴 꼬리표. 실전 바이비트 createdTime은 예전 값일 때가 있어 기기가 처음 본 때(seenAt)도 씀
 export function srcOf(x) {
-  const at = x.openedAt ? x.openedAt + 5000 : x.at;
+  const ref = Math.max(x.openedAt || 0, x.seenAt || 0);
+  const at = ref ? ref + 5000 : x.at;
+  const lo = x.from || (x.seenAt ? x.seenAt - 5 * 60e3 : 0);
   let best = null;
-  for (const t of S.tags) if (t.sym === x.symbol && t.at <= at && (!best || t.at > best.at)) best = t;
+  for (const t of S.tags) if (t.sym === x.symbol && t.at <= at && t.at >= lo && (!best || t.at > best.at)) best = t;
   return best ? best.src : 'manual';
 }
 
