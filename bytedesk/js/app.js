@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.7';
+const VERSION = '2.8.8';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -302,8 +302,13 @@ async function applyMode() {
 
 async function setMode(mode) {
   if (mode === S.mode) return;
-  if (S.run && S.run.on) { toast('오토 모드를 먼저 멈춰주세요', true); return; }
   if (mode === 'live' && !S.key) { toast('실전은 바이비트 API 키를 먼저 연결해야 해요'); go('keys'); return; }
+  // 모의 오토가 돌 때 → 실전으로 넘어가도 됨(모의 오토는 그대로) · 실전 오토가 돌 때 → 실전 오토를 끄고 모의로
+  if (S.run && S.run.on && (S.run.env || 'paper') === 'live' && mode === 'paper') {
+    if (!(await confirmSheet('실전 오토를 끄고 모의로 갈까요?', ['돌고 있는 실전 오토 모드를 멈추고 모의 투자로 넘어가요.', '열린 실전 포지션은 바이비트에 걸린 익절·손절대로 유지돼요.'], '끄고 모의로', true))) return;
+    await engine.stop('모의 투자로 바꿈');
+    sfx.play('powerDown');
+  }
   S.mode = mode;
   cw.resetFirst();
   store.lsSet('tradeMode', mode);
@@ -395,7 +400,7 @@ function renderAutoBar() {
     const left = Math.max(0, r.until - Date.now());
     const open = Object.keys(r.trades || {}).length;
     const who = r.runner === 'server' || (!live && cloud.enabled()) ? '☁서버' : r.device && r.device !== DEVICE_ID ? (r.deviceName || '다른 기기') : '이 기기';
-    html = `<i class="ab-dot"></i><span class="ab-t">오토 실행 중 · ${live ? '실전' : '모의'} · ${who} · ${r.count + open}/${r.maxTrades}회 · ${Math.floor(left / 3600e3)}:${String(Math.floor((left % 3600e3) / 60e3)).padStart(2, '0')} 남음</span>`;
+    html = `<i class="ab-dot"></i><span class="ab-t">오토 실행 중 · ${live ? '실전' : '모의'} · ${who} · 오늘 ${r.day === engine.kstDay() ? r.count + open : open}/${r.maxTrades}회 · ${Math.floor(left / 3600e3)}:${String(Math.floor((left % 3600e3) / 60e3)).padStart(2, '0')} 남음</span>`;
   }
   if (html === autobarHtml && el.hidden === !html) return;
   autobarHtml = html;
@@ -662,10 +667,14 @@ const usd = (v, sign = false) => `${sign ? (v >= 0 ? '+' : '-') : (v < 0 ? '-' :
 // 오토가 연 거래면 그 시각, 아니면 이 기기가 처음 본 때를 씀
 function openedAtOf(p) {
   if (S.mode !== 'live') return p.openedAt;
-  const t = S.run && S.run.trades && S.run.trades[p.symbol];
-  if (t && t.side === p.side && t.openedAt) return t.openedAt;
+  const c = [];
+  const t = S.run && S.run.env === 'live' && S.run.trades && S.run.trades[p.symbol];
+  if (t && t.side === p.side && t.openedAt) c.push(t.openedAt); // 오토가 처음 진입한 때(추가 매수는 lastAddAt이라 안 바뀜)
+  const sv = cloud.enabled() && cloud.livePos() && cloud.livePos()[p.symbol];
+  if (sv && !sv.gone && sv.side === p.side && sv.seenAt) c.push(sv.seenAt); // 서버가 처음 본 때
   const seen = cw.seenAt(p.symbol);
-  return seen && (!p.openedAt || seen > p.openedAt) ? seen : p.openedAt;
+  if (seen) c.push(seen); // 이 기기가 처음 본 때
+  return c.length ? Math.min(...c) : p.openedAt;
 }
 function whenText(ms) {
   if (!ms) return '-';
@@ -868,7 +877,8 @@ async function updatePreview() {
 function renderAuto() {
   const el = $('#autocard');
   const a = S.settings.auto;
-  const run = S.run && S.run.on;
+  const run = S.run && S.run.on && (S.run.env || 'paper') === S.mode; // 지금 보는 모드(모의/실전)의 오토만
+  const other = S.run && S.run.on && !run; // 다른 모드에서 도는 오토(예: 실전 화면에서 본 모의 오토)
   const pro = S.settings.pro.on;
   let body;
   if (run) {
@@ -877,7 +887,7 @@ function renderAuto() {
     const elsewhere = S.run.env === 'live' && S.run.runner !== 'server' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
       ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' && S.run.runner !== 'server' ? '<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>' : ''}
-      <p class="dim">${S.run.count + trades.length}/${S.run.maxTrades}회(끝남 ${S.run.count} · 진행 ${trades.length}) · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
+      <p class="dim">오늘 ${(S.run.day === engine.kstDay() ? S.run.count : 0) + trades.length}/${S.run.maxTrades}회(끝남 ${S.run.day === engine.kstDay() ? S.run.count : 0} · 진행 ${trades.length}) · 횟수는 매일 0시에 새로 · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">${autoSummary(a)}</p>
       ${a.btcAlign !== false && engine.marketNow() !== undefined ? `<p class="dim small">BTC 흐름(15분봉): ${engine.marketNow() === 'up' ? '오름 → 롱만 들어가요' : engine.marketNow() === 'down' ? '내림 → 숏만 들어가요' : '애매함 → 양쪽 다 봐요'}</p>` : ''}
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
@@ -885,7 +895,8 @@ function renderAuto() {
       ${serverRuns() ? `<p class="dim">☁ 24시간 서버가 1분마다 판단해요 — 폰·패드를 꺼도 계속돼요 · ${beatText()}</p>` : `<p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>`}
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
   } else {
-    body = `<p class="dim">${TF_NAME[a.tf || '5']} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
+    body = `${other ? `<p class="dim small">⚡ ${(S.run.env || 'paper') === 'live' ? '실전' : '모의'} 오토가 ${serverRuns() || S.run.runner === 'server' ? '서버에서 ' : ''}돌고 있어요(오늘 ${S.run.day === engine.kstDay() ? S.run.count : 0}/${S.run.maxTrades}회). 여기서 ${S.mode === 'live' ? '실전' : '모의'} 오토를 켜면 그 오토는 멈추고 바뀌어요.</p>` : ''}
+      <p class="dim">${TF_NAME[a.tf || '5']} · ${a.symbols.map(short).join('·')} · ${autoSummary(a)}</p>
       <div class="row2"><button type="button" class="btn ghost" data-act="autoset">설정</button><button type="button" class="btn ghost" data-act="btgo">백테스트</button>
       <button type="button" class="btn primary" data-act="autostart">오토 모드 켜기</button></div>`;
   }
@@ -993,15 +1004,17 @@ async function onTradeClick(e) {
     case 'autostart': {
       if (!S.client) { go('keys'); return; }
       const a = S.settings.auto;
+      const swap = S.run && S.run.on && (S.run.env || 'paper') !== S.client.env; // 다른 모드 오토가 도는 중
       const ok = await confirmSheet('오토 모드 켜기', [
+        ...(swap ? [`지금 돌고 있는 ${(S.run.env || 'paper') === 'live' ? '실전' : '모의'} 오토는 멈추고 ${S.client.env === 'live' ? '실전' : '모의'} 오토로 바뀌어요.`] : []),
         `${a.symbols.map(short).join('·')}에서 지표 신호가 나오면 자동으로 진입·추가 진입·익절해요.`,
-        `최대 ${a.maxTrades}회, ${a.hours}시간 동안. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별(프로)' : `${a.lev}배`}.`,
+        `하루 최대 ${a.maxTrades}회(한국 시간 0시마다 새로 셈, 오늘 한 횟수는 다시 켜도 이어짐), ${a.hours}시간 동안. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별(프로)' : `${a.lev}배`}.`,
         `추가 진입은 최대 4차까지 — 손실이 커질수록 더 넣는 방식이라 한 번에 큰 손실이 날 수 있어요.`,
         '원금 손실이 날 수 있고 높은 배율에서는 증거금을 전부 잃을 수 있어요. 주문과 손익의 책임은 본인에게 있어요.',
         '앱 화면이 켜져 있을 때만 주문해요.',
       ], '동의하고 켜기');
       if (ok) {
-        try { await engine.start({}); toast('오토 모드를 켰어요'); sfx.play('power'); } catch (err) { toast(bybit.explain(err), true); }
+        try { if (swap) await engine.stop(`${S.client.env === 'live' ? '실전' : '모의'} 오토로 바꿈`); await engine.start({}); toast('오토 모드를 켰어요'); sfx.play('power'); } catch (err) { toast(bybit.explain(err), true); }
         renderAuto();
       }
       break;
@@ -1293,7 +1306,7 @@ const RENDER = {
         ${num('f-tp', '익절', a.tpPct, 1, 200, 1, '% 수익')}
         ${num('f-slpct', '손절', a.slPct || 0, 0, 99, 1, '% 손실')}
         <p class="dim small">손절 0 = 안 씀(아래 자동 손절만). 둘 다 켜면 더 빨리 끊는 쪽을 써요. 물타기로 평단이 바뀌면 손절도 다시 계산해요.</p>
-        ${num('f-trades', '최대 매매', a.maxTrades, 1, 200, 1, '회')}
+        ${num('f-trades', '하루 최대 매매', a.maxTrades, 1, 200, 1, '회')}
         ${num('f-addmax', '같은 방향 추가 매수', a.addMax ?? 3, 0, 10, 1, '회까지')}
         ${num('f-addgap', '추가 매수 간격', a.addGapMin ?? 15, 1, 720, 1, '분 이상')}
         ${num('f-addconf', '추가 매수 확신도(회의)', a.addMinConf ?? 75, 50, 100, 1, '% 이상')}

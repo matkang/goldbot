@@ -82,6 +82,7 @@ async function apply(kv) {
   if (kv.beat) info.beat = kv.beat.value;
   info.vault = kv.keyvault ? kv.keyvault.value : null;
   info.livesrv = kv.livesrv ? kv.livesrv.value : null;
+  info.livepos = kv.livepos ? kv.livepos.value : null;
   info.at = Date.now();
   if (changed) {
     const data = {};
@@ -109,6 +110,7 @@ export async function pull() {
 const uidOf = () => { try { return JSON.parse(atob(sess.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch { return null; } };
 export const email = () => (sess ? sess.email : '');
 export const vault = () => info.vault || null;
+export const livePos = () => info.livepos || null; // 서버가 본 실전 포지션(처음 본 때 seenAt)
 export const liveSrv = () => info.livesrv || null; // 서버에 맡긴 실전 키 상태 {on, hint, paused, err}
 export async function putVault(box) {
   await token();

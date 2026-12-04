@@ -108,6 +108,20 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
   if (document.visibilityState === 'visible' && S.run && S.run.on && !wake) keepAwake();
 });
 
+// 오토 매매 횟수는 하루(한국 시간) 기준 — 오토를 다시 켜도 오늘 한 횟수는 이어서 세고, 자정에 0부터
+export const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+async function rollDay() {
+  if (!S.run) return;
+  const d = kstDay();
+  if (S.run.day === d) return;
+  const was = S.run.day;
+  S.run.day = d;
+  S.run.count = 0;
+  S.run.fullLogged = false;
+  await saveRun();
+  if (was) log('info', null, '새 날(한국 시간 0시) — 오토 매매 횟수를 0부터 다시 세요');
+}
+
 export async function start(opts) {
   if (!S.client) throw new Error('먼저 바이비트 키를 연결하세요');
   if (!(await grabLock())) throw new Error('다른 탭에서 이미 오토 모드가 돌고 있어요');
@@ -118,13 +132,16 @@ export async function start(opts) {
     try { await refreshFn(); } catch { /* 무시 */ }
     for (const [sym, t] of Object.entries(S.run.trades)) if (posOf(sym)) carried[sym] = t;
   }
+  const today = kstDay();
+  const countToday = S.run && S.run.day === today && S.run.env === S.client.env ? (S.run.count || 0) : 0; // 오늘 이미 한 횟수
   S.run = {
     on: true,
+    day: today,
     startedAt: Date.now(),
     until: Date.now() + (opts.hours ?? a.hours) * 3600e3,
     maxTrades: opts.maxTrades ?? a.maxTrades,
     symbols: (opts.symbols || a.symbols).slice(0, a.maxSymbols),
-    count: 0,
+    count: countToday,
     trades: carried, // sym → { side, stage, openedAt, lastAddAt }
     env: S.client.env,
     ...(S.client.env === 'live' && runnerFn() === 'server' ? { runner: 'server' } : deviceId ? { device: deviceId, deviceName, hb: Date.now() } : {}),
@@ -132,7 +149,7 @@ export async function start(opts) {
   // 이미 열려 있는 포지션은 내 매매가 아님 — 건드리지 않음
   await saveRun();
   await keepAwake();
-  log('info', null, `오토 모드 시작 — ${S.run.symbols.map(short).join('·')}, 최대 ${S.run.maxTrades}회, ${opts.hours ?? a.hours}시간${Object.keys(carried).length ? ` · 이전 오토 포지션 ${Object.keys(carried).map(short).join('·')} 이어서 관리` : ''}`);
+  log('info', null, `오토 모드 시작 — ${S.run.symbols.map(short).join('·')}, 하루 최대 ${S.run.maxTrades}회${countToday ? `(오늘 ${countToday}회 함)` : ''}, ${opts.hours ?? a.hours}시간${Object.keys(carried).length ? ` · 이전 오토 포지션 ${Object.keys(carried).map(short).join('·')} 이어서 관리` : ''}`);
   loop();
 }
 
@@ -172,6 +189,7 @@ async function watchdog() {
   if (S.client && S.run.env && S.run.env !== S.client.env) return;
   if (!(await claim())) { emit('run'); return; }
   if (liveRun() && Date.now() - (S.run.hb || 0) > BEAT) { S.run.hb = Date.now(); await saveRun(); }
+  await rollDay();
   oneMinuteMeetings();
   try { await refreshFn(); } catch { /* 다음에 */ }
   for (const sym of Object.keys(S.run.trades)) {
@@ -179,7 +197,10 @@ async function watchdog() {
   }
   const busy = Object.keys(S.run.trades).length;
   if (Date.now() > S.run.until && !busy) await stop('정한 시간이 끝남');
-  else if (S.run.count >= S.run.maxTrades && !busy) await stop('정한 횟수를 다 함');
+  else if (S.run.count >= S.run.maxTrades && !S.run.fullLogged) { // 오늘 횟수 끝 → 멈추지 않고 내일 0시까지 새 진입만 쉼
+    S.run.fullLogged = true; await saveRun();
+    log('info', null, `오늘 오토 매매 ${S.run.maxTrades}회를 다 했어요 — 새 진입은 내일 0시(한국 시간)부터 다시 해요`);
+  }
 }
 
 const GRACE = 30e3; // 진입 직후 30초는 거래소가 포지션을 늦게 보여줘도 '끝남'으로 보지 않음
@@ -198,7 +219,7 @@ async function finish(sym) {
     const c = list.find((x) => x.symbol === sym && x.at >= t.openedAt - 5000);
     if (c) pnlTxt = ` · 손익 ${c.pnl >= 0 ? '+' : ''}${c.pnl.toFixed(2)} ${unit()}`;
   } catch { /* 무시 */ }
-  log('close', sym, `${short(sym)} ${t.side === 'long' ? '롱' : '숏'} 종료 (${t.stage}차까지)${pnlTxt} — ${S.run.count}/${S.run.maxTrades}회`);
+  log('close', sym, `${short(sym)} ${t.side === 'long' ? '롱' : '숏'} 종료 (${t.stage}차까지)${pnlTxt} — 오늘 ${S.run.count}/${S.run.maxTrades}회`);
 }
 
 // 5분봉이 닫힐 때 app.js가 부른다
@@ -279,6 +300,7 @@ async function step(sym, due = ['rule', 'office']) {
   if (pos) return; // 직접 연 포지션 — 건드리지 않음
 
   // 새 진입 — 같은 5분봉으로는 한 번만 판단(앱 복귀 따라잡기·중복 호출에 같은 신호로 두 번 들어가지 않게)
+  await rollDay();
   if (Date.now() > S.run.until || S.run.count + Object.keys(S.run.trades).length >= S.run.maxTrades) return;
   S.run.seen = S.run.seen || {};
   if ((cfg.source || 'rule') === 'both') { await stepBoth(sym, due, an, cfg); return; }
