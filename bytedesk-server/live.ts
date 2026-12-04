@@ -1,6 +1,6 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
 // 실전 24시간: 형이 맡긴 실전 키로 서버가 1분마다 실전 오토를 돌리고, 실전 진입·종료를 텔레그램으로 알림.
-// 안전장치: 5개 코인만 · 레버리지 25배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤 · 텔레그램 /stop
+// 안전장치: 5개 코인만 · 레버리지 상한(앱 strategy.LIMITS, 기본 25배) · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤 · 텔레그램 /stop
 import { rest, loadKv, saveKv, prime, snapshot, getNotify, putNotify, tgSend, putTrades, fillTickers, sealServer, openServer } from './core.ts';
 
 export const ALLOWED = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT'];
@@ -47,12 +47,12 @@ export async function stopRun(uid: string, why: string, onlyLiveServer = false) 
 }
 
 // 서버가 내는 실전 주문 안전장치
-export function guardClient(client: any, S: any) {
+export function guardClient(client: any, S: any, maxLev = MAX_LEV) {
   const levs: Record<string, number> = {};
   const chk = (sym: string) => { if (!ALLOWED.includes(sym)) throw new Error(`서버 안전장치: ${sym}은 허용 안 된 코인이에요`); };
   return {
     ...client,
-    async setLeverage(sym: string, lev: number) { chk(sym); const l = Math.min(Math.max(1, Number(lev) || 1), MAX_LEV); levs[sym] = l; return client.setLeverage(sym, l); },
+    async setLeverage(sym: string, lev: number) { chk(sym); const l = Math.min(Math.max(1, Number(lev) || 1), maxLev); levs[sym] = l; return client.setLeverage(sym, l); },
     async marketOrder(o: any) {
       chk(o.symbol);
       if (!o.reduceOnly) {
@@ -60,7 +60,7 @@ export function guardClient(client: any, S: any) {
         const eq = S.wallet ? S.wallet.equity : 0;
         const p = (S.positions || []).find((x: any) => x.symbol === o.symbol);
         const lev = levs[o.symbol] || (p && p.lev) || 1;
-        if (lev > MAX_LEV) throw new Error(`서버 안전장치: 레버리지 ${lev}배는 ${MAX_LEV}배를 넘어요`);
+        if (lev > maxLev) throw new Error(`서버 안전장치: 레버리지 ${lev}배는 ${maxLev}배를 넘어요`);
         const margin = (Number(o.qty) * px) / lev;
         if (!px || !eq || margin > eq * MAX_MARGIN) throw new Error(`서버 안전장치: 한 번 증거금 ${fmtN(margin)} USDT가 잔고의 50%(${fmtN(eq * MAX_MARGIN)})를 넘어요`);
       }
@@ -101,7 +101,7 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
   for (const [k, r] of Object.entries(before)) vals[k] = (r as any).value;
   const S = await prime(vals, M);
   S.mode = 'live'; S.key = key;
-  S.client = guardClient(M.bybit.createClient(key), S);
+  S.client = guardClient(M.bybit.createClient(key), S, (M.strategy.LIMITS && M.strategy.LIMITS.maxLev) || MAX_LEV); // 상한은 앱 코드(strategy.LIMITS)를 따라감
   const refresh = async () => { S.wallet = await S.client.wallet(); S.positions = await S.client.positions(); };
   await refresh();
   // 하루 손실 한도(한국 시간 자정마다 기준 잔고 새로)

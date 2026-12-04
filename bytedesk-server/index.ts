@@ -277,7 +277,7 @@ async function actHandler(req: Request) {
         const hint = `${k.apiKey.slice(0, 4)}••••${k.apiKey.slice(-3)}`;
         await markLive(uid, { on: true, hint });
         const n = await getNotify(uid);
-        if (n && n.tg_chat) await tgSend(n, `☁ [실전] 키(${hint})를 서버에 맡겼어요 — 이제 앱을 꺼도 실전 오토·알림이 돌아요. 안전장치: BTC·ETH·SOL·XRP·DOGE만 · 레버리지 ${MAX_LEV}배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤. 급하면 여기에 /stop`);
+        if (n && n.tg_chat) await tgSend(n, `☁ [실전] 키(${hint})를 서버에 맡겼어요 — 이제 앱을 꺼도 실전 오토·알림이 돌아요. 안전장치: BTC·ETH·SOL·XRP·DOGE만 · 레버리지 ${(MM.strategy.LIMITS && MM.strategy.LIMITS.maxLev) || MAX_LEV}배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤. 급하면 여기에 /stop`);
         tgOut.live = { on: true, hint };
       } else if (o.op === 'liveKeyDel') {
         await stopRun(uid, '서버에 맡긴 실전 키를 지움', true);

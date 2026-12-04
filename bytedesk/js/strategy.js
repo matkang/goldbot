@@ -43,17 +43,26 @@ export const DEFAULTS = Object.freeze({
   },
   pro: {
     on: false,
-    levByWeather: { clear: 25, cloudy: 20, storm: 10 },
+    levByWeather: { clear: 30, cloudy: 20, storm: 10 },
+    v: 2,
     stormFirstCut: 30, // 폭풍이면 1차 진입 비중을 이만큼(%) 줄임
   },
 });
+
+// 서버 실전 안전장치(서버가 이 값을 따라감 — 앱만 올리면 서버도 바뀜)
+export const LIMITS = { maxLev: 30 };
 
 export function merge(saved) {
   const d = structuredClone(DEFAULTS);
   if (!saved) return d;
   return {
     auto: { ...d.auto, ...(saved.auto || {}), maxSymbols: d.auto.maxSymbols, dca: (saved.auto && Array.isArray(saved.auto.dca) && saved.auto.dca.length === 3) ? saved.auto.dca : d.auto.dca },
-    pro: { ...d.pro, ...(saved.pro || {}), levByWeather: { ...d.pro.levByWeather, ...((saved.pro || {}).levByWeather || {}) } },
+    pro: (() => {
+      const pr = { ...d.pro, ...(saved.pro || {}), levByWeather: { ...d.pro.levByWeather, ...((saved.pro || {}).levByWeather || {}) } };
+      // 맑음 기본 배율 25 → 30(한 번만: 예전 기본값 그대로 쓰던 경우만)
+      if (!(saved.pro && saved.pro.v)) { if (pr.levByWeather.clear === 25) pr.levByWeather.clear = 30; pr.v = 2; }
+      return pr;
+    })(),
   };
 }
 
