@@ -294,6 +294,11 @@ export async function connectKey(apiKey, secret, envKey) {
   return key;
 }
 
+// 서버용: 저장해 둔 키로 바로 주문 클라이언트 만들기(권한 확인은 맡길 때 connectKey로 이미 함)
+export async function keyFrom(apiKey, secret, envKey = 'live') {
+  return { apiKey: apiKey.trim(), env: envKey, hmac: await importSecret(secret.trim()), at: Date.now() };
+}
+
 export async function disconnectKey() {
   await store.del('bybitKey');
 }

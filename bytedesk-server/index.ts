@@ -1,6 +1,7 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
 // 바이트데스크 서버 — /bd/tick(1분마다, 크론) · /bd/act(앱 명령, 로그인 필요) · /bd/signup(계정 만들기) · /bd/health
 import { rest, secret, mods, modsErr, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminUsers, adminCreateUser, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades } from './core.ts';
+import { processLive, tgCommands, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, MAX_LEV } from './live.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
@@ -172,6 +173,34 @@ async function processUser(uid: string) {
 }
 
 
+// 오토 판단에 필요한 것들(5분봉 분석 · 봉 받기 · 회의 · 회의 손절·목표를 지금 가격에 맞추기) — 실전 서버 오토용
+function makeCtx(S: any, M: any) {
+  const { market, strategy, analysis, state } = M;
+  const closedOnly = (bars: any[], ms: number) => bars.filter((b) => b.t + ms <= Date.now());
+  const TF: Record<string, number> = { 1: 60e3, 5: 300e3, 15: 900e3, 60: 3600e3, 240: 14400e3 };
+  const cfg = S.settings.auto;
+  const prep = async (sym: string) => { const b5 = closedOnly(await market.klines(sym, '5', 400), 300e3); S.bars[sym] = b5; S.analysis[sym] = strategy.analyze(b5, cfg); };
+  const barsFor = async (sym: string, tf: string) => closedOnly(await market.klines(sym, tf, tf === '60' ? 1000 : 400), TF[tf]);
+  const meetingFor = async (sym: string) => {
+    const [b15, b60, oi, ratio, fng] = await Promise.all([
+      barsFor(sym, '15'), barsFor(sym, '60'),
+      market.openInterest(sym).catch(() => null), market.accountRatio(sym).catch(() => null), fearGreed().catch(() => null),
+    ]);
+    const m = analysis.meeting(sym, { b5: S.bars[sym], b15, b60, oi, ratio, fng, ticker: S.tickers[sym] || {} }, cfg);
+    if (m) await state.saveMeet(m);
+    return m;
+  };
+  const officePlan = (m: any) => {
+    const t = S.tickers[m.sym];
+    const px = (t && t.last) || m.plan.entry;
+    const slPct = Math.abs(m.plan.sl / m.plan.entry - 1);
+    const tpPct = Math.abs(m.plan.tp / m.plan.entry - 1);
+    const dir = m.final === 'long' ? 1 : -1;
+    return { px, sl: px * (1 - dir * slPct), tp: px * (1 + dir * tpPct), moved: ((px / m.plan.entry) - 1) * 100 * dir, slPct: slPct * 100 };
+  };
+  return { prep, barsFor, meetingFor, officePlan };
+}
+
 async function tickHandler(req: Request) {
   const key = req.headers.get('x-cron-key');
   if (!key || key !== (await secret('cron'))) return json({ error: 'forbidden' }, 403);
@@ -179,7 +208,11 @@ async function tickHandler(req: Request) {
   const users = [...new Set(rows.map((r: any) => r.user_id))] as string[];
   const out: Record<string, unknown> = {};
   for (const uid of users) {
-    try { out[uid] = await processUser(uid); } catch (e) { out[uid] = { error: String(e && (e as Error).message || e) }; }
+    const r: Record<string, unknown> = {};
+    try { await tgCommands(uid, await mods()); } catch (e) { r.tg = String(e && (e as Error).message || e); }
+    try { r.paper = await processUser(uid); } catch (e) { r.paper = { error: String(e && (e as Error).message || e) }; }
+    try { r.live = await processLive(uid, await mods(), makeCtx); } catch (e) { r.live = { error: String(e && (e as Error).message || e) }; }
+    out[uid] = r;
   }
   return json({ ok: true, users: users.length, out, region: Deno.env.get('SB_REGION') || null, commit: (await mods()).commit });
 }
@@ -236,6 +269,27 @@ async function actHandler(req: Request) {
             await tgSend(n, o.text.slice(0, 600));
           }
         }
+      } else if (o.op === 'liveKeyPut') {
+        // 실전 키를 서버에 맡김: 바이비트로 권한 확인(출금 권한·읽기 전용 거부) → 서버 열쇠로 잠가 보관
+        const MM = await mods();
+        const k = await MM.bybit.connectKey(String(o.apiKey || ''), String(o.secret || ''), 'live');
+        await putLiveKey(uid, k.apiKey, String(o.secret).trim());
+        const hint = `${k.apiKey.slice(0, 4)}••••${k.apiKey.slice(-3)}`;
+        await markLive(uid, { on: true, hint });
+        const n = await getNotify(uid);
+        if (n && n.tg_chat) await tgSend(n, `☁ [실전] 키(${hint})를 서버에 맡겼어요 — 이제 앱을 꺼도 실전 오토·알림이 돌아요. 안전장치: BTC·ETH·SOL·XRP·DOGE만 · 레버리지 ${MAX_LEV}배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤. 급하면 여기에 /stop`);
+        tgOut.live = { on: true, hint };
+      } else if (o.op === 'liveKeyDel') {
+        await stopRun(uid, '서버에 맡긴 실전 키를 지움', true);
+        await delLiveKey(uid);
+        await markLive(uid, { on: false });
+        tgOut.live = { on: false };
+      } else if (o.op === 'liveKeyOn') {
+        const row = await getLiveKey(uid);
+        if (!row) throw new Error('서버에 맡긴 키가 없어요');
+        await setLiveEnabled(uid, true);
+        await markLive(uid, { on: true, hint: row.hint });
+        tgOut.live = { on: true, hint: row.hint };
       } else if (o.op === 'tgStatus') {
         const n = await getNotify(uid);
         tgOut.tg = n && n.tg_chat ? { on: true, bot: n.bot, opts: n.opts } : { on: false };
@@ -246,7 +300,7 @@ async function actHandler(req: Request) {
         })));
       }
     }
-    if (ops.length && ops.every((o) => /^tg|^trades$/.test(o.op))) return json({ ok: true, results: [], ...tgOut });
+    if (ops.length && ops.every((o) => /^tg|^trades$|^liveKey/.test(o.op))) return json({ ok: true, results: [], ...tgOut });
     // 처음 올리기: 이 기기 데이터로 서버를 채움(덮어씀)
     const imp = ops.find((o) => o.op === 'import');
     if (imp) {

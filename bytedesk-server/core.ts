@@ -120,6 +120,26 @@ export async function mods() {
   return M;
 }
 
+// ── 실전 키 서버 보관: 서버 비밀값(서비스 키)에서 뽑은 열쇠로 AES-GCM 잠금(클라이언트는 이 표를 못 읽음)
+let aesKey: CryptoKey | null = null;
+async function serverKey() {
+  if (aesKey) return aesKey;
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(SB_KEY), 'HKDF', false, ['deriveKey']);
+  aesKey = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('bytedesk-live-key-v1'), info: new Uint8Array() }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return aesKey;
+}
+const b64 = (u8: Uint8Array) => { let s = ''; for (const c of u8) s += String.fromCharCode(c); return btoa(s); };
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export async function sealServer(obj: unknown) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await serverKey(), new TextEncoder().encode(JSON.stringify(obj))));
+  return { ct: b64(ct), iv: b64(iv) };
+}
+export async function openServer(row: { ct: string; iv: string }) {
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(row.iv) }, await serverKey(), unb64(row.ct));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
 // ── 텔레그램 ──────────────────────────────────────────────────
 export async function getNotify(uid: string) {
   const rows = await rest(`/rest/v1/notify?user_id=eq.${uid}&select=*`);

@@ -32,6 +32,9 @@ export const DEFAULTS = Object.freeze({
     maxMovePct: 1,    // 신호 뒤 가격이 이만큼 넘게 움직였으면 진입하지 않음
     addMax: 3,        // 같은 방향 신호(규칙·회의)가 또 나오면 추가 매수 — 한 포지션에 최대 몇 번(0 = 안 함)
     addGapMin: 15,    // 추가 매수 사이 최소 간격(분)
+    addMinConf: 75,   // 회의 추가 매수: 확신도가 이만큼은 돼야
+    addConfirm: 2,    // 회의 추가 매수: 같은 방향 판정이 연달아 이만큼 나와야(한 번 더 확인)
+    btcAlign: true,   // 5개 코인은 BTC 따라 움직임 → BTC 15분봉 흐름과 반대 방향 진입·추가는 안 함
     dca: [
       { stage: 2, lossPct: 25, cond: 'rsi', forcePct: 40, sizePct: 15 },
       { stage: 3, lossPct: 40, cond: 'bb', forcePct: 60, sizePct: 33 },
@@ -104,6 +107,19 @@ export function ruleSignal(bars, I, i, cfg, htf = null) {
 }
 
 // 1시간봉(닫힌 봉) → 큰 흐름
+// 시장(BTC) 흐름: 15분봉 EMA20·EMA50 — 뚜렷이 오르면 'up', 내리면 'down', 애매하면 null(둘 다 허용)
+export function marketTrend(bars) {
+  if (!bars || bars.length < 60) return null;
+  const c = bars.map((b) => b.c);
+  const e20 = ema(c, 20);
+  const e50 = ema(c, 50);
+  const i = c.length - 1;
+  const slope = e20[i] - e20[i - 3];
+  if (c[i] > e50[i] && e20[i] > e50[i] && slope > 0) return 'up';
+  if (c[i] < e50[i] && e20[i] < e50[i] && slope < 0) return 'down';
+  return null;
+}
+
 export function htfTrend(bars1h) {
   if (!bars1h || bars1h.length < 50) return null;
   const c = bars1h.map((b) => b.c);

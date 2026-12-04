@@ -2,7 +2,7 @@
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
 import { S, emit, log, saveRun, posOf, unit, tagTrade } from './state.js';
 import { explain, roundStep } from './bybit.js';
-import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short, needsHtf, htfTrend, atrExits } from './strategy.js';
+import { analyze, entryPlan, tpPrice, autoSlPrice, fixedSlPrice, dcaDue, short, needsHtf, htfTrend, atrExits, marketTrend } from './strategy.js';
 
 let refreshFn = async () => {};
 let meetingFn = null;
@@ -19,6 +19,7 @@ let active = true; // 기기 연동에서 '보기 기기'면 false — 판단·�
 let deviceId = null;
 let deviceName = '';
 let pullFn = null;
+let runnerFn = () => null; // 'server'면 24시간 서버가 실전 오토를 돌림(기기는 보기만)
 const STALE = 180e3;
 const BEAT = 60e3;
 export function setDevice(id, name = '') { deviceId = id; deviceName = name; }
@@ -26,11 +27,13 @@ export const deviceInfo = () => ({ id: deviceId, name: deviceName });
 const liveRun = () => !!(deviceId && S.run && S.run.on && S.run.env === 'live');
 // 이 기기가 지금 실전 오토를 돌리는 기기인지(모의·서버는 항상 true)
 export function mine() {
+  if (S.run && S.run.on && S.run.runner === 'server') return !deviceId; // 서버가 돌리는 실전 오토: 기기는 판단·주문 안 함
   if (!liveRun()) return true;
   if (!S.run.device) return true;
   return S.run.device === deviceId && Date.now() - (S.run.hb || 0) <= STALE;
 }
 async function claim() {
+  if (S.run && S.run.runner === 'server') return !deviceId;
   if (!liveRun() || mine()) return mine();
   // 내가 잠들어 있었거나 다른 기기가 조용함 → 서버 최신 상태부터 확인
   if (pullFn) { try { await pullFn(); } catch { /* 못 받으면 아래 판단 그대로 */ } }
@@ -57,9 +60,11 @@ export function setActive(on) {
 }
 export const isActive = () => active;
 
-export function init({ refresh, meetingFor, barsFor, officePlan, pull }, autoResume = true) {
+export function init({ refresh, meetingFor, barsFor, officePlan, pull, runner }, autoResume = true) {
   refreshFn = refresh;
   pullFn = pull || null;
+  runnerFn = runner || (() => null);
+  mkt = { at: 0, dir: null }; // 봉 받는 함수가 바뀌면 BTC 흐름도 새로
   planFn = officePlan || null;
   barsFn = barsFor || null;
   meetingFn = meetingFor || null;
@@ -122,7 +127,7 @@ export async function start(opts) {
     count: 0,
     trades: carried, // sym → { side, stage, openedAt, lastAddAt }
     env: S.client.env,
-    ...(deviceId ? { device: deviceId, deviceName, hb: Date.now() } : {}),
+    ...(S.client.env === 'live' && runnerFn() === 'server' ? { runner: 'server' } : deviceId ? { device: deviceId, deviceName, hb: Date.now() } : {}),
   };
   // 이미 열려 있는 포지션은 내 매매가 아님 — 건드리지 않음
   await saveRun();
@@ -333,10 +338,15 @@ async function followAdd(sym, pos, t, an, cfg, due) {
     S.run.seen[sym] = an.t;
     await saveRun();
     const sig = an.signal;
-    if (sig && sig.side === pos.side && !(cfg.skipWeak && sig.strength === 'weak')) {
+    if (sig && sig.side === pos.side) {
       const tk = S.tickers[sym];
       const px = tk && tk.last ? tk.last : sig.price;
+      // 한 번 더 확인: 강한 신호만 · 가격이 크게 안 움직였을 때 · 이미 목표 가까이 간 포지션엔 안 넣음
+      if (sig.strength === 'weak') { log('info', sym, `[규칙] ${short(sym)} 같은 방향이지만 약한 신호라 추가 매수 안 함`); return; }
       if (Math.abs(px / sig.price - 1) * 100 > cfg.maxMovePct) { log('info', sym, `[규칙] ${short(sym)} 같은 방향 신호지만 가격이 너무 움직여 추가 매수 건너뜀`); return; }
+      const late = lateToTp(pos, px);
+      if (late) { log('info', sym, `[규칙] ${short(sym)} 이미 목표의 ${late}%까지 와서 추가 매수 안 함`); return; }
+      if (await againstMarket(sym, pos.side, '규칙', '추가 매수')) return;
       await addMore(sym, pos, t, 'rule', { an, px });
       return;
     }
@@ -349,13 +359,32 @@ async function followAdd(sym, pos, t, an, cfg, due) {
   S.run.seen[key] = slot;
   await saveRun();
   const m = await meetingFn(sym);
+  const prevVote = t.vote || null;
+  const agree = !!(m && m.final === pos.side && m.plan && (m.conf || 0) >= (cfg.addMinConf ?? 75));
+  // 연달아 같은 방향 + 확신도 충분할 때만(판정마다 한 표) — 한 번 더 확인하고 넣음
+  t.vote = agree ? { n: (prevVote && prevVote.side === pos.side ? prevVote.n : 0) + 1, side: pos.side, at: Date.now() } : null;
+  await saveRun();
   if (!m || m.final === 'flat' || !m.plan) return;
   if (m.final !== pos.side) { log('info', sym, `[회의] ${short(sym)} 반대 방향 판정(${m.final === 'long' ? '롱' : '숏'}) — 들고 있는 포지션 유지`); return; }
+  if (!agree) { log('info', sym, `[회의] ${short(sym)} 같은 방향이지만 확신도 ${m.conf}%(추가는 ${cfg.addMinConf ?? 75}% 이상) — 추가 매수 안 함`); return; }
+  const need = Math.max(1, cfg.addConfirm ?? 2);
+  if (t.vote.n < need) { log('info', sym, `[회의] ${short(sym)} 같은 방향 판정 ${t.vote.n}/${need}번 — 다음 회의에서 한 번 더 같으면 추가 매수`); return; }
   const ap = planFn ? planFn(m) : null;
   if (!ap) return;
   if (ap.moved < -ap.slPct / 2) { log('info', sym, `[회의] ${short(sym)} 같은 방향 판정이지만 가격이 불리하게 움직여 추가 매수 건너뜀(${ap.moved.toFixed(2)}%)`); return; }
-  log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+  const late = lateToTp(pos, ap.px);
+  if (late) { log('info', sym, `[회의] ${short(sym)} 이미 목표의 ${late}%까지 와서 추가 매수 안 함`); return; }
+  if (await againstMarket(sym, pos.side, '회의', '추가 매수')) return;
+  log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}% · ${t.vote.n}번 연속 같은 방향)`);
+  t.vote = null;
   await addMore(sym, pos, t, 'office', { an, px: ap.px, ap });
+}
+
+// 이미 목표가 쪽으로 60% 넘게 간 포지션이면 그 %(늦은 추가 매수 막기), 아니면 0
+function lateToTp(pos, px) {
+  if (!pos.tp || !pos.avg || !px || pos.tp === pos.avg) return 0;
+  const prog = (px - pos.avg) / (pos.tp - pos.avg);
+  return prog >= 0.6 ? Math.round(prog * 100) : 0;
 }
 
 async function addMore(sym, pos, t, src, { an, px, ap }) {
@@ -388,8 +417,28 @@ async function addMore(sym, pos, t, src, { an, px, ap }) {
 }
 
 // 회의 판정대로 진입: 손절·목표 = 판정 가격(지금 가격 기준으로 다시 맞춤), 물타기 없음
+// BTC 흐름과 반대면 건너뜀(5개 코인이 BTC 따라 같이 움직여서 — 코인마다 롱·숏 엇갈리는 것 막기)
+let mkt = { at: 0, dir: null };
+export const marketNow = () => (Date.now() - mkt.at < 5 * 60e3 ? mkt.dir : undefined);
+export async function marketDir() {
+  const cfg = S.settings.auto;
+  if (cfg.btcAlign === false || !barsFn) return null;
+  if (Date.now() - mkt.at < 60e3) return mkt.dir;
+  let dir = null;
+  try { dir = marketTrend(await barsFn('BTCUSDT', '15')); } catch { dir = null; }
+  mkt = { at: Date.now(), dir };
+  return dir;
+}
+async function againstMarket(sym, side, tag, what = '진입') {
+  const md = await marketDir();
+  if (!md || (md === 'up' && side === 'long') || (md === 'down' && side === 'short')) return false;
+  log('info', sym, `[${tag}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} ${what} 판단이지만 BTC 흐름(${md === 'up' ? '오름' : '내림'})과 반대라 건너뜀`);
+  return true;
+}
+
 async function openOffice(sym, m, an) {
   const cfg = S.settings.auto;
+  if (await againstMarket(sym, m.final, '회의')) return;
   const ap = planFn ? planFn(m) : null;
   if (!ap) return;
   if (ap.moved < -ap.slPct / 2) { log('info', sym, `[회의] ${short(sym)} 판정 뒤 가격이 불리하게 움직여 건너뜀(${ap.moved.toFixed(2)}%)`); return; }
@@ -411,6 +460,7 @@ async function openOffice(sym, m, an) {
 
 async function open(sym, side, an, px, src = 'rule') {
   const cfg = S.settings.auto;
+  if (await againstMarket(sym, side, SRC_NAME[src] || '규칙')) return;
   const pro = S.settings.pro;
   const inst = await S.market.instrument(sym);
   const lev = Math.min(levFor(sym), inst.maxLev);

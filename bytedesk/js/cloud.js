@@ -81,6 +81,7 @@ async function apply(kv) {
   } finally { applying = false; }
   if (kv.beat) info.beat = kv.beat.value;
   info.vault = kv.keyvault ? kv.keyvault.value : null;
+  info.livesrv = kv.livesrv ? kv.livesrv.value : null;
   info.at = Date.now();
   if (changed) {
     const data = {};
@@ -108,6 +109,7 @@ export async function pull() {
 const uidOf = () => { try { return JSON.parse(atob(sess.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch { return null; } };
 export const email = () => (sess ? sess.email : '');
 export const vault = () => info.vault || null;
+export const liveSrv = () => info.livesrv || null; // 서버에 맡긴 실전 키 상태 {on, hint, paused, err}
 export async function putVault(box) {
   await token();
   await http('/rest/v1/kv?on_conflict=user_id,key', { method: 'POST', auth: true, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: { user_id: uidOf(), key: 'keyvault', value: box, rev: 1 } });

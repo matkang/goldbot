@@ -40,6 +40,11 @@ input[type=range] { padding: 0; border: 0; background: none; accent-color: var(-
 #settings-btn { width: 42px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 19px; }
 
 #strip { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12.5px; color: var(--dim); border-bottom: 1px solid var(--line); }
+#autobar { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; background: #1f3a2a; color: #9be7b4; border-bottom: 1px solid #2f6b45; cursor: pointer; white-space: nowrap; overflow: hidden; }
+#autobar.live { background: #3a1f24; color: #ffb3bd; border-bottom-color: #7a3440; }
+#autobar .ab-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: abpulse 1.4s infinite; flex: none; }
+@keyframes abpulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+#autobar .ab-t { overflow: hidden; white-space: nowrap; min-width: 0; }
 #strip .bal { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .env { padding: 2px 7px; border-radius: 6px; font-weight: 700; font-size: 11px; background: var(--card2); color: var(--text); }
 .env-live { background: #5a1f28; } .env-demo { background: #1f4a35; } .env-testnet { background: #2c3a63; }

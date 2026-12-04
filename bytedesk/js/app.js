@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -71,7 +71,7 @@ async function onPosClosed(list, whileAway) {
   });
   lines.forEach((l) => log('close', null, `[알림] ${l}`));
   // 실전은 서버가 모르니 이 기기가 텔레그램으로 보내 달라고 부탁(여러 기기가 보내도 서버가 한 번만) + 끝난 거래를 서버 기록에
-  if (S.mode === 'live' && cloud.enabled()) {
+  if (S.mode === 'live' && cloud.enabled() && !(cloud.liveSrv() && cloud.liveSrv().on)) {
     if (hist.length) cloud.command([{ op: 'trades', mode: 'live', items: hist.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]).catch(() => {});
     list.forEach((x, i) => {
       const h = pick(x);
@@ -98,7 +98,7 @@ async function onPosOpened(list, whileAway) {
     return `${short(x.sym)} ${side} ${x.add ? '추가 진입' : '진입'} · ${p.lev}배 · 증거금 ${money(p.im || (p.size * p.avg) / p.lev)} ${unit()} · ${SRC[src] || '수동'}`;
   });
   lines.forEach((l) => log('open', null, `[알림] ${l}`));
-  if (S.mode === 'live' && cloud.enabled()) {
+  if (S.mode === 'live' && cloud.enabled() && !(cloud.liveSrv() && cloud.liveSrv().on)) {
     list.forEach((x, i) => cloud.command([{ op: 'tgEvent', kind: 'open', key: `open|${x.sym}|${x.n.openedAt}|${x.n.size}`, text: `${x.add ? '➕' : '🔔'} [실전] ${lines[i]}` }]).catch(() => {}));
   }
   const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
@@ -372,7 +372,32 @@ function route() {
 function go(h) { if (location.hash === `#${h}`) route(); else location.hash = h; }
 
 // ── 상단 띠 ───────────────────────────────────────────────────
+// 화면 맨 위: 오토 실행 중 표시(어느 화면에서든)
+let autobarHtml = '';
+function renderAutoBar() {
+  const el = $('#autobar');
+  if (!el) return;
+  const r = S.run;
+  let html = '';
+  let live = false;
+  if (r && r.on) {
+    live = r.env === 'live';
+    const left = Math.max(0, r.until - Date.now());
+    const open = Object.keys(r.trades || {}).length;
+    const who = r.runner === 'server' || (!live && cloud.enabled()) ? '☁서버' : r.device && r.device !== DEVICE_ID ? (r.deviceName || '다른 기기') : '이 기기';
+    html = `<i class="ab-dot"></i><span class="ab-t">오토 실행 중 · ${live ? '실전' : '모의'} · ${who} · ${r.count + open}/${r.maxTrades}회 · ${Math.floor(left / 3600e3)}:${String(Math.floor((left % 3600e3) / 60e3)).padStart(2, '0')} 남음</span>`;
+  }
+  if (html === autobarHtml && el.hidden === !html) return;
+  autobarHtml = html;
+  el.innerHTML = html;
+  el.className = live ? 'live' : '';
+  el.hidden = !html;
+  el.onclick = () => { go('trade'); setTimeout(() => { const c = $('#autocard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120); };
+}
+setInterval(() => renderAutoBar(), 30000);
+
 function renderStrip() {
+  renderAutoBar();
   const s = $('#strip');
   const dot = (st) => (st === 'open' ? 'ok' : st === 'connecting' ? 'mid' : 'bad');
   let bal;
@@ -656,7 +681,9 @@ function renderPosBox() {
     const cls = lp.upl >= 0 ? 'up' : 'down';
     const fmAdd = S.settings.auto.follow || 'paper';
     const autoAdd = fmAdd === 'all' || (fmAdd === 'paper' && S.mode === 'paper');
-    const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd && !passed;
+    // 오토가 관리하는 포지션이면 수동 추가 버튼은 안 보임(추가 매수는 오토가 조건 확인 뒤 알아서)
+    const autoManaged = !!(S.run && S.run.on && S.run.trades && S.run.trades[ui.sym] && (S.run.env || 'paper') === S.mode);
+    const canAdd = m && m.plan && m.final === p.side && !stale && !autoAdd && !passed && !autoManaged;
     extra = `<div class="pnlcard ${cls}"><div class="pnl-h">손익 현황${S.mode === 'paper' ? ' <span class="tag">모의</span>' : ''}</div>
       <div class="pnl-row">
         <div><small>진입 시각</small><b>${whenText(p.openedAt)}</b></div>
@@ -672,7 +699,8 @@ function renderPosBox() {
     d.mv = mv;
     const fm = S.settings.auto.follow || 'paper';
     const autoOn = fm === 'all' || (fm === 'paper' && S.mode === 'paper');
-    extra = autoOn ? '' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<div class="follow-row"><button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
+    const autoSym = !!(S.run && S.run.on && (S.run.env || 'paper') === S.mode && (S.run.symbols || []).includes(ui.sym));
+    extra = autoOn ? '' : autoSym ? '<p class="dim small center">오토 모드가 이 코인을 맡고 있어서 판정 진입 버튼은 숨겼어요 — 오토가 조건을 확인하고 알아서 들어가요</p>' : stale ? '<p class="dim small center">30분 넘은 판정이라 진입 버튼을 숨겼어요 — 사무실에서 회의를 다시 열어주세요</p>' : `<div class="follow-row"><button type="button" class="btn big ${m.final}" data-act="follow">이 판정대로 ${S.mode === 'paper' ? '모의 ' : ''}진입 (${m.final === 'long' ? '롱' : '숏'})</button><button type="button" class="btn big pass" data-act="pass">패스</button></div>
       <p class="dim small center">증거금 ${ui.pct}% · ${ui.lev}배 · 손절·목표는 판정 % 거리 그대로 지금 가격 기준으로 걸려요</p>`;
     if (autoOn) d.label = '회의 판정 · 지금 이 코인 포지션 없음';
   }
@@ -822,11 +850,12 @@ function renderAuto() {
   if (run) {
     const left = Math.max(0, S.run.until - Date.now());
     const trades = Object.entries(S.run.trades || {});
-    const elsewhere = S.run.env === 'live' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
+    const elsewhere = S.run.env === 'live' && S.run.runner !== 'server' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
-      ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' ? '<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>' : ''}
+      ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' && S.run.runner !== 'server' ? '<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>' : ''}
       <p class="dim">${S.run.count + trades.length}/${S.run.maxTrades}회(끝남 ${S.run.count} · 진행 ${trades.length}) · 남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분${pro ? ' · 프로 모드' : ''}</p>
       <p class="dim">${autoSummary(a)}</p>
+      ${a.btcAlign !== false && engine.marketNow() !== undefined ? `<p class="dim small">BTC 흐름(15분봉): ${engine.marketNow() === 'up' ? '오름 → 롱만 들어가요' : engine.marketNow() === 'down' ? '내림 → 숏만 들어가요' : '애매함 → 양쪽 다 봐요'}</p>` : ''}
       ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.stage}차`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
       ${!sync.isLeader() ? `<p class="warn">⇄ 지금 ${esc(sync.info.other || '다른 기기')}에서 오토 모드가 돌고 있어요. 이 기기는 보기만 해요. 여기서 주문하거나 멈추면 이 기기가 넘겨받아요.</p>` : ''}
       ${serverRuns() ? `<p class="dim">☁ 24시간 서버가 1분마다 판단해요 — 폰·패드를 꺼도 계속돼요 · ${beatText()}</p>` : `<p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>`}
@@ -1025,6 +1054,59 @@ const RENDER = {
         ${pwField('vp')}
         <button type="button" class="btn primary" data-act="vup">다른 기기와 연동하기</button></section>`;
     }
+    // ☁ 24시간 서버 실전(서버가 풀 수 있게 맡김)
+    const ls = cl ? cloud.liveSrv() : null;
+    const SAFE = '<ul class="dim small safe-list"><li>BTC·ETH·SOL·XRP·DOGE만 주문</li><li>레버리지 25배까지</li><li>한 번 진입 증거금은 잔고의 50%까지</li><li>하루 손실이 그날 시작 잔고의 50%에 닿으면 오토를 멈춤</li><li>텔레그램 봇에 /stop → 오토 멈춤 + 서버가 키 사용 중지 · /status → 지금 상태</li></ul>';
+    let srvCard = '';
+    if (cl && (S.key || vb)) {
+      if (ls && ls.on) {
+        srvCard = `<section class="card" id="srvcard"><div class="card-h"><b>☁ 24시간 서버 실전</b><span class="tag live">켜짐 · ${esc(ls.hint || '')}</span></div>
+          <p class="dim small">서버가 이 키로 1분마다 실전 오토를 돌리고, 실전 진입·종료를 텔레그램으로 알려요. 폰·패드를 꺼도 계속돼요.</p>${SAFE}
+          <button type="button" class="btn danger" data-act="srvdel">서버에서 키 지우기</button></section>`;
+      } else if (ls && (ls.paused || ls.err)) {
+        srvCard = `<section class="card" id="srvcard"><div class="card-h"><b>☁ 24시간 서버 실전</b><span class="tag">멈춤</span></div>
+          <p class="warn small">${ls.err ? esc(ls.err) : '텔레그램 /stop으로 멈췄어요 — 서버가 키를 쓰지 않는 중이에요.'}</p>
+          ${ls.paused && !ls.err ? '<button type="button" class="btn primary" data-act="srvon">다시 켜기</button>' : ''}
+          <button type="button" class="btn danger" data-act="srvdel">서버에서 키 지우기</button></section>`;
+      } else {
+        srvCard = `<section class="card" id="srvcard"><div class="card-h"><b>☁ 24시간 서버 실전</b><span class="tag">꺼짐</span></div>
+          <p class="dim small">실전 키를 서버에 맡기면 앱을 꺼도 서버가 실전 오토를 돌리고 실전 알림을 보내요. 지금처럼 비밀번호로 잠근 금고와 달리 <b>서버가 풀 수 있게</b> 보관돼요.</p>
+          <p class="dim small"><b>위험</b>: Supabase 계정·관리 키가 새면 이 키로 주문이 나갈 수 있어요(출금은 막혀 있어도 이상한 매매로 손해를 볼 수 있음). IP 제한을 못 걸어요(키는 3개월마다 만료). 사람이 안 볼 때도 주문이 나가요.</p>
+          <p class="dim small"><b>안전장치</b></p>${SAFE}
+          ${vb ? '<label class="lbl" for="srvpw">서버 로그인 비밀번호(연동된 키를 풀어서 맡김)</label><input id="srvpw" type="password" autocomplete="current-password">' : '<label class="lbl" for="srvsec">API Secret(한 번 더)</label><input id="srvsec" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">'}
+          <button type="button" class="btn primary" data-act="srvput">서버에 맡기고 24시간 켜기</button></section>`;
+      }
+    }
+    const srvClick = async (b) => {
+      const act = b && b.dataset.act;
+      if (!['srvput', 'srvdel', 'srvon'].includes(act)) return false;
+      if (act === 'srvput') {
+        let apiKey; let secret;
+        try {
+          if ($('#srvpw')) { const pw = $('#srvpw').value; if (!pw) { toast('서버 로그인 비밀번호를 넣어주세요', true); return true; } const d = await kv.unseal(pw, cloud.vault()); apiKey = d.apiKey; secret = d.secret; }
+          else { secret = $('#srvsec').value; apiKey = S.key && S.key.apiKey; if (!secret || !apiKey) { toast('API Secret을 넣어주세요', true); return true; } }
+        } catch (err) { toast(err.message, true); return true; }
+        if (!(await confirmSheet('실전 키를 서버에 맡길까요?', ['서버가 이 키로 24시간 실전 주문을 낼 수 있게 돼요.', 'Supabase 계정이나 관리 키가 새면 이 키도 위험해져요.', '안전장치: 5개 코인만 · 레버리지 25배까지 · 한 번 증거금 잔고 50%까지 · 하루 손실 50%면 멈춤 · 텔레그램 /stop', '언제든 "서버에서 키 지우기"로 되돌릴 수 있어요.'], '맡기기', true))) return true;
+        let ok = false;
+        await guard(async () => {
+          await cloud.command([{ op: 'liveKeyPut', apiKey, secret }]);
+          // 이 기기가 돌리던 실전 오토는 서버로 넘김
+          if (S.run && S.run.on && S.run.env === 'live' && S.run.runner !== 'server') { S.run.runner = 'server'; delete S.run.device; delete S.run.hb; await saveRun(); }
+          await cloud.pull();
+          log('info', null, '실전 키를 서버에 맡김 — 24시간 실전');
+          ok = true;
+        }, '서버에 맡겼어요 — 이제 앱을 꺼도 실전이 돌아요');
+        if (ok) RENDER.keys();
+      } else if (act === 'srvdel') {
+        if (!(await confirmSheet('서버에서 키를 지울까요?', ['서버가 더는 이 키를 쓰지 않아요. 서버가 돌리던 실전 오토는 멈춰요.', '열린 포지션은 바이비트에 걸린 익절·손절대로 유지돼요.'], '지우기', true))) return true;
+        await guard(async () => { await cloud.command([{ op: 'liveKeyDel' }]); await cloud.pull(); log('info', null, '서버에 맡긴 실전 키를 지움'); }, '서버에서 지웠어요');
+        RENDER.keys();
+      } else if (act === 'srvon') {
+        await guard(async () => { await cloud.command([{ op: 'liveKeyOn' }]); await cloud.pull(); }, '서버 실전을 다시 켰어요');
+        RENDER.keys();
+      }
+      return true;
+    };
     const doUpload = async (apiKey, secret, env, pw) => {
       await cloud.checkPassword(pw);
       await cloud.putVault(await kv.seal(pw, { apiKey, secret, env }));
@@ -1038,10 +1120,11 @@ const RENDER = {
         <p class="dim">권한: ${esc((k.perms && k.perms.contract || []).join(', ') || '-')}</p>
         ${k.perms && k.perms.expires ? `<p class="dim">키 만료: ${esc(new Date(k.perms.expires).toLocaleDateString('ko-KR'))}</p>` : ''}
         <p class="dim">비밀 키는 이 기기 안에 꺼낼 수 없는 형태로만 저장돼 있어요. 앱도 원문을 다시 볼 수 없어요.</p>
-        <button type="button" class="btn danger" data-act="disc">연결 해제</button></section>${syncCard}`;
+        <button type="button" class="btn danger" data-act="disc">연결 해제</button></section>${syncCard}${srvCard}`;
       el.onclick = async (e) => {
         const b = e.target.closest('[data-act]');
         if (!b) return;
+        if (await srvClick(b)) return;
         if (b.dataset.act === 'vup') {
           const sec = $('#vs').value; const pw = $('#vp').value;
           if (!sec || !pw) { toast('API Secret과 비밀번호를 넣어주세요', true); return; }
@@ -1078,7 +1161,7 @@ const RENDER = {
         <p class="dim small">${new Date(vb.at).toLocaleDateString('ko-KR')}에 올린 키예요. 서버 로그인 비밀번호(${esc(cloud.email() || '')})를 넣으면 이 기기에서 풀어서 바로 연결해요.</p>
         ${pwField('gp')}
         <button type="button" class="btn primary big" data-act="vget">비밀번호로 받아서 연결</button></section>` : '';
-    el.innerHTML = `${fromVault}<section class="card">
+    el.innerHTML = `${fromVault}${srvCard}<section class="card">
       ${vb ? '<div class="card-h"><b>또는 직접 넣기</b></div>' : ''}
       <p class="dim">실전 매매용이에요. 모의 투자는 키 없이 위쪽 <b>모의</b> 버튼으로 바로 할 수 있어요.</p>
       <label class="lbl" for="ak">API Key</label><input id="ak" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -1107,6 +1190,7 @@ const RENDER = {
     el.onclick = async (e) => {
       const b = e.target.closest('[data-act]');
       if (!b) return;
+      if (await srvClick(b)) return;
       if (!(await store.durable())) { toast('이 브라우저는 저장소가 막혀 있어요(사생활 보호 모드?)', true); return; }
       if (b.dataset.act === 'vget') {
         const pw = $('#gp').value;
@@ -1187,9 +1271,12 @@ const RENDER = {
         ${num('f-trades', '최대 매매', a.maxTrades, 1, 200, 1, '회')}
         ${num('f-addmax', '같은 방향 추가 매수', a.addMax ?? 3, 0, 10, 1, '회까지')}
         ${num('f-addgap', '추가 매수 간격', a.addGapMin ?? 15, 1, 720, 1, '분 이상')}
-        <p class="dim small">오토 포지션이 있을 때 같은 방향 신호(규칙)·판정(회의)이 또 나오면 1차와 같은 금액만큼 더 넣고 익절·손절을 다시 걸어요. 0회 = 안 함. 반대 방향이면 그대로 둬요.</p>
+        ${num('f-addconf', '추가 매수 확신도(회의)', a.addMinConf ?? 75, 50, 100, 1, '% 이상')}
+        ${num('f-addcnt', '같은 방향 판정 연속', a.addConfirm ?? 2, 1, 5, 1, '번 나오면')}
+        <p class="dim small">오토 포지션이 있을 때 한 번 더 확인하고 넣어요: 회의는 확신도가 충분한 같은 방향 판정이 연달아 나와야, 규칙은 강한 신호만. 가격이 불리하게 많이 움직였거나 이미 목표의 60% 넘게 간 포지션엔 안 넣어요. 넣으면 1차와 같은 금액만큼 더 넣고 익절·손절을 다시 걸어요. 0회 = 안 함.</p>
         ${num('f-hours', '실행 시간', a.hours, 1, 720, 1, '시간')}
         <label class="field sw"><span>추세 반대(약한) 신호 건너뛰기</span><input type="checkbox" id="f-weak" ${a.skipWeak ? 'checked' : ''}></label>
+        <label class="field sw"><span>BTC 흐름과 같은 방향만(5개 코인이 같이 움직여서)</span><input type="checkbox" id="f-btcalign" ${a.btcAlign !== false ? 'checked' : ''}></label>
       </section>
       <section class="card"><div class="card-h"><b>추가 진입 (물타기)</b></div>
         <p class="dim">증거금 대비 손실이 기준 이상이고 조건이 맞으면 더 넣어요. 강제 기준을 넘으면 조건 없이 넣어요.</p>
@@ -1266,7 +1353,7 @@ const RENDER = {
         S.settings = {
           auto: {
             ...a, officeTf: otf, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
-            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked,
+            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), addMinConf: Math.round(n('f-addconf', 50, 100)), addConfirm: Math.round(n('f-addcnt', 1, 5)), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked, btcAlign: $('#f-btcalign').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
           },
@@ -1596,7 +1683,7 @@ function autoSummary(a, pro = S.settings.pro) {
   const lev = pro.on ? '프로(날씨별 배율)' : `${a.lev}배`;
   if (a.exit === 'atr') return `${rule} · ${lev} · 손절 ${a.slAtr} ATR · 익절 ${a.tpAtr} ATR · 1회 위험 ${a.riskPct}% · 물타기 없음`;
   const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
-  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}`;
+  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · BTC 흐름 따라' : ''}`;
 }
 // 큰 수익률은 짧게(+12,345% → +12,345%, 소수점 없음)
 const pctBig = (v) => `${signed(v, Math.abs(v) >= 1000 ? 0 : 1)}%`;
@@ -1872,7 +1959,7 @@ function applyRole() {
   paper.setRemote(cloud.enabled() ? cloud.paperCall : null);
   engine.setActive(cloud.enabled() ? S.mode === 'live' : sync.isLeader());
 }
-const serverRuns = () => cloud.enabled() && S.mode === 'paper';
+const serverRuns = () => cloud.enabled() && (S.mode === 'paper' || !!(S.run && S.run.on && S.run.runner === 'server'));
 function beatText() {
   const b = cloud.info.beat;
   if (!b || !b.at) return '서버 기록 없음';
@@ -1969,6 +2056,7 @@ async function boot() {
     meetingFor,
     officePlan: anchorPlan,
     pull: () => (cloud.enabled() ? cloud.pull() : null),
+    runner: () => (cloud.enabled() && cloud.liveSrv() && cloud.liveSrv().on ? 'server' : null),
     barsFor: async (sym, tf) => {
       const ms = bt.TF_MS[tf];
       const bars = await S.market.klines(sym, tf, tf === '60' ? 1000 : 400); // 1시간 흐름은 EMA200이 백테스트와 맞도록 길게
@@ -1992,7 +2080,7 @@ async function boot() {
 }
 
 // 칸에 숫자가 다 안 들어가면 '…'로 자르지 않고 글자를 조금씩 줄여서 다 보이게(줄 높이는 그대로 → 화면 안 흔들림)
-const FIT_SEL = '.coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
+const FIT_SEL = '#autobar .ab-t, .coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
 function fitOne(el) {
   const w = el.clientWidth;
   if (!w || !el.isConnected) return;
