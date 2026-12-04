@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.0';
+const VERSION = '2.8.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -2082,9 +2082,11 @@ async function boot() {
 // 칸에 숫자가 다 안 들어가면 '…'로 자르지 않고 글자를 조금씩 줄여서 다 보이게(줄 높이는 그대로 → 화면 안 흔들림)
 const FIT_SEL = '#autobar .ab-t, .coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
 function fitOne(el) {
-  const w = el.clientWidth;
-  if (!w || !el.isConnected) return;
-  const key = `${el.textContent}|${w}`;
+  // 다시 맞출지는 '글자 + 부모 폭'으로 판단 — 칸 폭이 글자 크기에 따라 바뀌는 경우(줄였더니 칸도 줄어 또 맞추기)를 막아 크기가 왔다 갔다 하지 않게
+  const par = el.parentElement;
+  const pw = par ? par.clientWidth : 0;
+  if (!pw || !el.isConnected || !el.clientWidth) return;
+  const key = `${el.textContent}|${pw}`;
   if (el.dataset.fitK === key) return;
   el.dataset.fitK = key;
   if (!el.dataset.fitB) {
@@ -2095,13 +2097,14 @@ function fitOne(el) {
     el.dataset.fitL = String(Number.isFinite(lh) ? lh : Math.round(fs * 1.25));
   }
   // 글자 실제 폭(소수점까지) — scrollWidth는 반올림돼서 0.4px 넘쳐도 '…'가 남음
-  const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight);
-  const room = w - pad - 0.5;
   const rg = document.createRange();
   const textW = () => { rg.selectNodeContents(el); return rg.getBoundingClientRect().width; };
   const base = +el.dataset.fitB;
   el.style.fontSize = '';
   el.style.lineHeight = '';
+  // 칸 폭은 원래 글자 크기일 때 잼
+  const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight);
+  const room = el.clientWidth - pad - 0.5;
   let tw = textW();
   if (tw <= room) return;
   let size = Math.max(7, Math.floor(base * (room / tw) * 10) / 10);
