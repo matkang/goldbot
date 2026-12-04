@@ -126,9 +126,14 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
     }
   }
   // 실전 진입·종료 알아채기 → 텔레그램 · 끝난 거래 기록
-  const now: Record<string, any> = {};
-  for (const p of S.positions) now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, lev: p.lev, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, openedAt: p.openedAt || 0, im: p.im || 0 };
   const prev = vals.livepos || null;
+  const now: Record<string, any> = {};
+  // seenAt: 서버가 이 포지션을 처음 본 때(바이비트 createdTime은 예전 값일 때가 있어 종료 기록 찾기에 못 씀)
+  for (const p of S.positions) {
+    const o = prev && prev[p.symbol];
+    const seenAt = o && !o.gone && o.side === p.side && o.seenAt ? o.seenAt : Date.now();
+    now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, lev: p.lev, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, openedAt: p.openedAt || 0, im: p.im || 0, seenAt };
+  }
   let hist: any[] = [];
   try { hist = await S.client.closedPnl(50); } catch { /* 다음에 */ }
   const srcOf = (x: any) => state.srcOf(x);
@@ -139,7 +144,10 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
       const c = now[sym];
       const full = !c || c.side !== o.side;
       if (!full && !(c.size < o.size * 0.999)) continue;
-      const h = hist.find((x: any) => x.symbol === sym && x.at >= (o.openedAt || 0) - 5000);
+      const since = Math.max(o.seenAt || 0, Date.now() - 3 * 86400e3) - 60e3;
+      const h = hist.find((x: any) => x.symbol === sym && x.at >= since);
+      // 바이비트 종료 기록이 아직 안 왔으면 다음 처리 때 다시(최대 3번) — 엉뚱한 예전 기록을 쓰지 않게
+      if (!h && full && !c && (o.gone || 0) < 3) { now[sym] = { ...o, gone: (o.gone || 0) + 1 }; continue; }
       let reason = '';
       if (h) {
         const near = (a: number, b: number) => a && b && Math.abs(a / b - 1) < 0.003;
@@ -151,12 +159,13 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
       await tgOnce(uid, n, 'close', `close|${sym}|${h ? h.at : o.openedAt}|${full ? 'f' : o.size}`, txt);
     }
     for (const [sym, c] of Object.entries(now) as [string, any][]) {
-      const o = prev[sym];
+      if (c.gone) continue;
+      const o = prev[sym] && !prev[sym].gone ? prev[sym] : null;
       const add = o && o.side === c.side && c.size > o.size * 1.001;
       if (o && o.side === c.side && !add) continue;
       const src = srcOf({ symbol: sym, openedAt: c.openedAt, at: Date.now() });
       const txt = `${add ? '➕' : '🔔'} [실전] ${short(sym)} ${c.side === 'long' ? '롱' : '숏'} ${add ? '추가 진입' : '진입'} · ${c.lev}배 · 증거금 ${fmtN(c.im || (c.size * c.avg) / c.lev)} USDT · ${SRC[src] || '수동'}${c.tp ? ` · 익절 ${c.tp}` : ''}${c.sl ? ` · 손절 ${c.sl}` : ''}`;
-      await tgOnce(uid, n, 'open', `open|${sym}|${c.openedAt}|${c.size}`, txt);
+      await tgOnce(uid, n, 'open', `open|${sym}|${c.seenAt}|${c.size}`, txt);
     }
   }
   // 저장: 실전 오토는 서버가 주인이라 겹치면 최신 기록과 합쳐서(주문을 다시 내지 않음)

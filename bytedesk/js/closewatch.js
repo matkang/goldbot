@@ -18,7 +18,12 @@ export const isSelf = (sym) => !!self[sym] && Date.now() - self[sym] < 20000;
 export function check(onClose, onOpen) {
   const prev = store.lsGet(key(), null);
   const now = {};
-  for (const p of S.positions) now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, lev: p.lev, openedAt: p.openedAt || 0 };
+  for (const p of S.positions) {
+    // seenAt: 이 기기가 이 포지션을 처음 본 때(실전 바이비트의 createdTime은 예전 값일 때가 있어 종료 기록 찾기에 씀)
+    const o = prev && prev[p.symbol];
+    const seenAt = o && o.side === p.side && o.seenAt ? o.seenAt : Date.now();
+    now[p.symbol] = { side: p.side, size: p.size, avg: p.avg, tp: p.tp || 0, sl: p.sl || 0, liq: p.liq || 0, lev: p.lev, openedAt: p.openedAt || 0, seenAt };
+  }
   store.lsSet(key(), now);
   const wasFirst = first;
   first = false;

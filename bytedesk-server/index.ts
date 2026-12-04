@@ -368,11 +368,20 @@ async function signupHandler(req: Request) {
   } catch (e) { return json({ error: String((e as Error).message || e) }, 400); }
 }
 
+// 앱 모듈(상태 S·모의 계좌)은 한 프로그램 안에서 하나뿐이라, 1분 처리와 앱 명령이 동시에 돌면 서로의 상태를 덮어씀
+// (예: 실전 처리 중에 앱 명령이 모의 계좌를 올려 실전 알림에 모의 숫자가 섞임) → 한 번에 하나씩 차례로
+let chain: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const path = new URL(req.url).pathname.replace(/\/+$/, '');
-  if (path.endsWith('/tick')) return tickHandler(req);
-  if (path.endsWith('/act')) return actHandler(req);
+  if (path.endsWith('/tick')) return serial(() => tickHandler(req));
+  if (path.endsWith('/act')) return serial(() => actHandler(req));
   if (path.endsWith('/signup')) return signupHandler(req);
   if (path.endsWith('/health')) {
     const tryC = new URL(req.url).searchParams.get('try'); // 진단: 다른 커밋 앱 코드를 받아 실행만 해 봄(상태는 안 바꿈)

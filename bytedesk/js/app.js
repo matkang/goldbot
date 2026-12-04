@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.3';
+const VERSION = '2.8.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -64,8 +64,9 @@ async function onPosClosed(list, whileAway) {
   let hist = [];
   const find = async () => { try { hist = await S.client.closedPnl(30); } catch { hist = []; } };
   await find();
-  const pick = (x) => hist.find((h) => h.symbol === x.sym && h.at >= (x.o.openedAt || 0) - 5000);
-  if (list.some((x) => x.full && !pick(x))) { await new Promise((r) => setTimeout(r, 4000)); await find(); } // 실전 기록은 몇 초 늦게 올 수 있음
+  // 이 포지션이 열린 뒤의 종료 기록만(실전은 createdTime이 예전 값일 수 있어 이 기기가 처음 본 때도 같이 봄)
+  const pick = (x) => hist.find((h) => h.symbol === x.sym && h.at >= Math.max(x.o.openedAt || 0, (x.o.seenAt || 0) - 60e3, S.mode === 'live' ? Date.now() - 3 * 86400e3 : 0) - 5000);
+  for (let i = 0; i < 3 && list.some((x) => x.full && !pick(x)); i += 1) { await new Promise((r) => setTimeout(r, 4000)); await find(); } // 실전 기록은 몇 초 늦게 올 수 있음
   let sum = 0; let liq = false;
   const lines = list.map((x) => {
     const h = pick(x);
@@ -78,7 +79,7 @@ async function onPosClosed(list, whileAway) {
   lines.forEach((l) => log('close', null, `[알림] ${l}`));
   // 실전은 서버가 모르니 이 기기가 텔레그램으로 보내 달라고 부탁(여러 기기가 보내도 서버가 한 번만) + 끝난 거래를 서버 기록에
   if (S.mode === 'live' && cloud.enabled() && !(cloud.liveSrv() && cloud.liveSrv().on)) {
-    if (hist.length) cloud.command([{ op: 'trades', mode: 'live', items: hist.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]).catch(() => {});
+    if (hist.length && S.client && S.client.env === 'live') cloud.command([{ op: 'trades', mode: 'live', items: hist.map((x) => ({ ...x, roe: roeOf(x), src: srcOf(x) })) }]).catch(() => {});
     list.forEach((x, i) => {
       const h = pick(x);
       const icon = h && h.reason === '청산' ? '💥' : h ? (h.pnl >= 0 ? '🟢' : '🔴') : '🔔';
@@ -105,7 +106,7 @@ async function onPosOpened(list, whileAway) {
   });
   lines.forEach((l) => log('open', null, `[알림] ${l}`));
   if (S.mode === 'live' && cloud.enabled() && !(cloud.liveSrv() && cloud.liveSrv().on)) {
-    list.forEach((x, i) => cloud.command([{ op: 'tgEvent', kind: 'open', key: `open|${x.sym}|${x.n.openedAt}|${x.n.size}`, text: `${x.add ? '➕' : '🔔'} [실전] ${lines[i]}` }]).catch(() => {}));
+    list.forEach((x, i) => cloud.command([{ op: 'tgEvent', kind: 'open', key: `open|${x.sym}|${x.n.seenAt || x.n.openedAt}|${x.n.size}`, text: `${x.add ? '➕' : '🔔'} [실전] ${lines[i]}` }]).catch(() => {}));
   }
   const title = `${whileAway ? '앱이 꺼져 있는 동안 ' : ''}포지션 진입`;
   toast(`🔔 ${whileAway ? '앱이 꺼져 있는 동안 ' : ''}${lines.join(' / ')}`, false, 6000);
@@ -323,7 +324,7 @@ let liveUpAt = 0;
 // 서버 연결 중: 끝난 거래를 서버 거래표에서(전부 · 출처별 누적). 실전은 바이비트 최근 기록을 서버로 올려 둠
 async function cloudHistory(limit) {
   const mode = S.mode;
-  if (mode === 'live' && S.client && Date.now() - liveUpAt > 60e3) {
+  if (mode === 'live' && S.client && S.client.env === 'live' && Date.now() - liveUpAt > 60e3) { // 모드를 바꾸는 사이 모의 기록이 실전으로 올라가지 않게
     liveUpAt = Date.now();
     try {
       const raw = await S.client.closedPnl(100);
