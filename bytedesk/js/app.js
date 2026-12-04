@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.5';
+const VERSION = '2.8.6';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -31,6 +31,9 @@ const ui = {
   passed: store.lsGet('passed', {}), // 패스한 회의 판정: 코인 → 판정 시각(decidedAt)
   mode: 'office', // 앱을 열면 항상 사무실부터
   busy: false,
+  addPct: store.lsGet('addPct', 10), // 추가 진입 슬라이더(5% 단위)
+  closePct: store.lsGet('closePct', 50), // 닫기 슬라이더(5% 단위)
+  drag: false, // 슬라이더를 끄는 중이면 화면을 다시 그리지 않음(끊기지 않게)
 };
 let chart = null;
 let officeView = null;
@@ -569,6 +572,9 @@ function renderTrade() {
     };
     root.addEventListener('click', onTradeClick);
     root.addEventListener('input', onTradeInput);
+    root.addEventListener('pointerdown', (e) => { if (e.target.type === 'range') ui.drag = true; });
+    window.addEventListener('pointerup', () => { ui.drag = false; });
+    window.addEventListener('pointercancel', () => { ui.drag = false; });
     $('#tfs').onclick = (e) => {
       const b = e.target.closest('[data-tf]');
       if (!b) return;
@@ -799,6 +805,7 @@ function updateRoe() {
 
 function renderPos() {
   const el = $('#poscard');
+  if (ui.drag && el.contains(document.activeElement)) return; // 슬라이더 끄는 중
   const p = posOf(ui.sym);
   if (!p) { el.innerHTML = ''; return; }
   const lp = livePnl(p);
@@ -814,10 +821,11 @@ function renderPos() {
     </div>
     <div class="lbl">익절 다시 걸기 (평단 기준 수익률)</div>
     <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip" data-act="tp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip" data-act="tp" data-v="0">없앰</button></div>
-    <div class="lbl">추가 진입 (사용 가능 잔고의)</div>
-    <div class="chips">${[10, 15, 33, 50].map((v) => `<button type="button" class="chip" data-act="add" data-v="${v}">${v}%</button>`).join('')}</div>
-    <div class="lbl">닫기</div>
-    <div class="chips">${[25, 50].map((v) => `<button type="button" class="chip" data-act="close" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip danger" data-act="close" data-v="100">전부 닫기</button></div>
+    <div class="lbl">추가 진입 (사용 가능 잔고의) <b id="addv">${ui.addPct}%</b></div>
+    <div class="row2 slide"><input type="range" id="addr" min="5" max="50" step="5" value="${ui.addPct}"><button type="button" class="btn" id="addb" data-act="add" data-v="${ui.addPct}">${ui.addPct}% 추가</button></div>
+    <div class="lbl">닫기 <b id="closev">${ui.closePct}%</b></div>
+    <div class="row2 slide"><input type="range" id="closer" min="5" max="95" step="5" value="${ui.closePct}"><button type="button" class="btn" id="closeb" data-act="close" data-v="${ui.closePct}">${ui.closePct >= 100 ? '전부' : `${ui.closePct}%`} 닫기</button></div>
+    <div class="chips"><button type="button" class="chip danger" data-act="close" data-v="100">전부 닫기</button></div>
     <div class="lbl">손절가</div>
     <div class="row2"><input id="slin" inputmode="decimal" placeholder="${p.sl ? fmtPrice(p.sl) : '가격 입력'}"><button type="button" class="btn" data-act="sl">손절 걸기</button></div>
   </section>`;
@@ -825,14 +833,15 @@ function renderPos() {
 
 function renderOrder() {
   const el = $('#ordercard');
+  if (ui.drag && el.contains(document.activeElement)) return; // 슬라이더 끄는 중
   if (posOf(ui.sym)) { el.innerHTML = ''; return; }
   el.innerHTML = `<section class="card">
     <div class="seg"><button type="button" class="${ui.side === 'long' ? 'on long' : ''}" data-act="side" data-v="long">롱 (오를 때)</button>
       <button type="button" class="${ui.side === 'short' ? 'on short' : ''}" data-act="side" data-v="short">숏 (내릴 때)</button></div>
     <div class="lbl">배율 <b id="levv">${ui.lev}배</b></div>
     <input type="range" id="levr" min="1" max="100" value="${ui.lev}">
-    <div class="lbl">증거금 (사용 가능 잔고의)</div>
-    <div class="chips">${[5, 10, 13, 20, 33, 50].map((v) => `<button type="button" class="chip ${ui.pct === v ? 'on' : ''}" data-act="pct" data-v="${v}">${v}%</button>`).join('')}</div>
+    <div class="lbl">증거금 (사용 가능 잔고의) <b id="pctv">${ui.pct}%</b></div>
+    <input type="range" id="pctr" min="1" max="50" step="1" value="${ui.pct}">
     <div class="lbl">익절 (증거금 대비 수익률)</div>
     <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
     <div class="lbl">손절 (증거금 대비 손실률)</div>
@@ -900,6 +909,20 @@ function onTradeInput(e) {
     $('#levv').textContent = `${ui.lev}배`;
     clearTimeout(onTradeInput.h);
     onTradeInput.h = setTimeout(updatePreview, 200);
+  } else if (e.target.id === 'pctr') {
+    ui.pct = Number(e.target.value);
+    store.lsSet('pct', ui.pct); savePrefs();
+    $('#pctv').textContent = `${ui.pct}%`;
+    clearTimeout(onTradeInput.h);
+    onTradeInput.h = setTimeout(updatePreview, 200);
+  } else if (e.target.id === 'addr') {
+    ui.addPct = Number(e.target.value); store.lsSet('addPct', ui.addPct);
+    $('#addv').textContent = `${ui.addPct}%`;
+    const b = $('#addb'); b.dataset.v = ui.addPct; b.textContent = `${ui.addPct}% 추가`;
+  } else if (e.target.id === 'closer') {
+    ui.closePct = Number(e.target.value); store.lsSet('closePct', ui.closePct);
+    $('#closev').textContent = `${ui.closePct}%`;
+    const b = $('#closeb'); b.dataset.v = ui.closePct; b.textContent = `${ui.closePct >= 100 ? '전부' : `${ui.closePct}%`} 닫기`;
   }
 }
 
