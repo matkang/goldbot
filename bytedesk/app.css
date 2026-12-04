@@ -407,7 +407,3 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 .coin-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; overflow: visible; padding-bottom: 0; }
 .coin-row .chip { width: 100%; min-width: 0; height: 54px; padding: 6px 2px; justify-content: center; overflow: hidden; }
 .coin-row .croe { display: block; width: 100%; text-align: center; white-space: nowrap; overflow: hidden; }
-/* 추가 진입·닫기 슬라이더(5% 단위) + 바로 옆 실행 버튼 */
-.row2.slide { align-items: center; }
-.row2.slide input[type="range"] { flex: 1.6; min-width: 0; }
-.row2.slide .btn { flex: 1; white-space: nowrap; }
