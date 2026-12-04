@@ -210,7 +210,9 @@ export async function watchLive(uid: string, M: any, client: any, positions?: an
         msgs.push({ kind: 'open', key: `open|${sym}|${c.seenAt}|${c.size}`, text: `${add ? '➕' : '🔔'} [실전] ${short(sym)} ${c.side === 'long' ? '롱' : '숏'} ${add ? `추가 진입(${o.size}→${c.size})` : '진입'} · ${c.lev}배 · 증거금 ${fmtN(c.im || (c.size * c.avg) / c.lev)} USDT · ${SRC[src] || '수동'}${c.tp ? ` · 익절 ${c.tp}` : ''}${c.sl ? ` · 손절 ${c.sl}` : ''}` });
       }
     }
-    if (prev && JSON.stringify(prev) === JSON.stringify(now)) return { same: true };
+    // 증거금·청산가는 시세 따라 조금씩 움직여서 비교에서 뺌(15초마다 쓸데없이 저장하지 않게)
+    const sig = (m: any) => JSON.stringify(Object.keys(m || {}).sort().map((k) => { const x = m[k]; return [k, x.side, x.size, x.lev, x.tp, x.sl, x.seenAt, x.szAt, x.gone || 0]; }));
+    if (prev && !msgs.length && sig(prev) === sig(now)) return { same: true };
     if (!(await saveKv(uid, kv, { livepos: now }))) continue; // 다른 곳이 먼저 저장 → 새로 읽어 다시
     if (msgs.length) {
       const n = await getNotify(uid);
