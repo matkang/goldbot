@@ -356,7 +356,9 @@ canvas.pix { image-rendering: pixelated; image-rendering: crisp-edges; width: 48
 .wb-text i { font-style: normal; }
 .wb-bar { height: 8px; background: #ff5c6c; border: 2px solid #0b0b18; }
 .wb-win { display: block; height: 100%; background: #2fd47a; }
-.res-head, .res-row4 { display: grid; grid-template-columns: 34px 1fr 92px 64px; gap: 8px; align-items: center; }
+.res-head, .res-row4 { display: grid; grid-template-columns: 30px minmax(0, 1fr) 84px 76px; gap: 6px; align-items: center; }
+.res-row4 > * { min-width: 0; }
+.res-row4 > b:nth-child(n+3) { white-space: nowrap; overflow: hidden; } /* 숫자가 길면 글자를 줄임(옆으로 밀려 흔들리지 않게) */
 .res-head { font-size: 11px; color: #8384b8; padding: 2px 2px 4px; border-bottom: 2px solid #2e2e58; }
 .res-head span:nth-child(n+3), .res-row4 > b:nth-child(n+3) { text-align: right; }
 .res-row4 { padding: 7px 2px; border-bottom: 1px solid #2e2e58; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -403,7 +405,7 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 #closealert .sheet-card { width: 100%; max-width: 480px; border: 2px solid #f5c842; }
 #closealert .ca-lines p { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 /* 내 거래 결과: 회의 콘솔처럼 안에서 스크롤 */
-.res-scroll { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.res-scroll { max-height: 330px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 /* 판정대로 진입 | 패스 */
 .follow-row { display: grid; grid-template-columns: minmax(0, 1fr) 5.2em; gap: 8px; align-items: stretch; }
 .follow-row .btn.big { width: auto; }

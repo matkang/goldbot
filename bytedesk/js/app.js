@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.8.9';
+const VERSION = '2.9.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -2114,7 +2114,7 @@ async function boot() {
 }
 
 // 칸에 숫자가 다 안 들어가면 '…'로 자르지 않고 글자를 조금씩 줄여서 다 보이게(줄 높이는 그대로 → 화면 안 흔들림)
-const FIT_SEL = '#pxhead .pxl, #autobar .ab-t, .coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
+const FIT_SEL = '#pxhead .pxl, .res-row4 > b:nth-child(n+3), #autobar .ab-t, .coin-row .croe, .vb-cell b, .bc-grid b, .pc b, .pc.now em, .pnl-row b, .roe-big span, .roe-big b, .pb-row b, .pb-row .pb-u, .pb-row .pb-s, #strip .bal';
 function fitOne(el) {
   // 다시 맞출지는 '글자 + 부모 폭'으로 판단 — 칸 폭이 글자 크기에 따라 바뀌는 경우(줄였더니 칸도 줄어 또 맞추기)를 막아 크기가 왔다 갔다 하지 않게
   const par = el.parentElement;
