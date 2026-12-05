@@ -272,7 +272,9 @@ async function actHandler(req: Request) {
         await tgSend(n, '🔔 바이트데스크 알림 시험이에요');
       } else if (o.op === 'tgEvent' && typeof o.key === 'string' && typeof o.text === 'string') {
         // 실전 진입·종료(기기가 알아챔) → 텔레그램. 여러 기기가 같은 걸 보내도 한 번만
-        const n = await getNotify(uid);
+        // 서버가 실전 키를 맡고 있으면 실전 알림은 서버 감시(15초)만 보냄 — 오래 꺼져 있던 기기가 예전 변화를 보내는 것 막음
+        const lk = /^(open|close)\|/.test(o.key) ? await getLiveKey(uid) : null;
+        const n = lk && lk.enabled ? null : await getNotify(uid);
         if (n && n.tg_chat) {
           const op = n.opts || {};
           const allow = o.kind === 'open' ? op.open !== false : op.close !== false;
