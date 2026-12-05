@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.9.3';
+const VERSION = '2.9.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -353,9 +353,9 @@ async function cloudHistory(limit) {
     cloud.rpc('trade_stats', { p_mode: mode, p_since: since }),
   ]);
   const list = (rows || []).map((r) => ({ symbol: r.sym, side: r.side, qty: r.qty, entry: r.entry, exit: r.exit, pnl: r.pnl, lev: r.lev, at: Number(r.at), roe: r.roe ?? 0, reason: r.reason, src: r.src || 'manual' }));
-  const by = { all: { n: 0, wins: 0, pnl: 0 } };
-  for (const a of agg || []) { by[a.src] = { n: a.n, wins: a.wins, pnl: a.pnl }; by.all.n += a.n; by.all.wins += a.wins; by.all.pnl += a.pnl; }
-  const base = mode === 'paper' ? paper.state().start : Math.max(1, (S.wallet ? S.wallet.equity : 0) - by.all.pnl);
+  const by = { all: { n: 0, wins: 0, pnl: 0, margin: 0 } };
+  for (const a of agg || []) { by[a.src] = { n: a.n, wins: a.wins, pnl: a.pnl, margin: a.margin || 0 }; by.all.n += a.n; by.all.wins += a.wins; by.all.pnl += a.pnl; by.all.margin += a.margin || 0; }
+  const base = mode === 'paper' ? paper.state().start : 0; // 실전은 거래마다 넣은 증거금 합계로(tradeStats)
   return { list, base, agg: by };
 }
 
@@ -364,17 +364,20 @@ async function tradeHistory(limit = 50) {
   if (cloud.enabled()) { try { return await cloudHistory(limit); } catch { /* 서버가 안 되면 이 기기 기록으로 */ } }
   const raw = await S.client.closedPnl(limit);
   const list = raw.map((x) => ({ ...x, src: srcOf(x), roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
-  const total = list.reduce((a, x) => a + x.pnl, 0);
-  // 수익률 기준: 모의 = 시작 금액, 실전 = 지금 자산에서 이 기록들의 손익을 뺀 값
-  const base = S.mode === 'paper' ? paper.state().start : Math.max(1, (S.wallet ? S.wallet.equity : 0) - total);
+  // 수익률 기준: 모의 = 시작 금액, 실전 = 거래마다 넣은 증거금 합계(tradeStats)
+  const base = S.mode === 'paper' ? paper.state().start : 0;
   return { list, base };
 }
 
+// 누적 수익률: 모의 = 시작 금액 대비 · 실전 = 넣은 증거금 합계 대비
+// (실전 계좌는 입금·출금·이체가 섞여 '시작 잔고'를 알 수 없어서, 잔고로 거꾸로 계산하면 크게 틀어짐 — 예: 출금 뒤 +6940%)
+const marginOf = (x) => (x.qty > 0 && x.entry > 0 && x.lev > 0 ? (x.qty * x.entry) / x.lev : 0);
 function tradeStats(list, base, agg = null) {
   const n = agg ? agg.n : list.length;
   const wins = agg ? agg.wins : list.filter((x) => x.pnl > 0).length;
   const pnl = agg ? agg.pnl : list.reduce((a, x) => a + x.pnl, 0);
-  return { n, wins, losses: n - wins, rate: n ? (wins / n) * 100 : 0, pnl, ret: base ? (pnl / base) * 100 : 0 };
+  const b = S.mode === 'live' ? (agg && agg.margin ? agg.margin : list.reduce((a, x) => a + marginOf(x), 0)) : base;
+  return { n, wins, losses: n - wins, rate: n ? (wins / n) * 100 : 0, pnl, ret: b ? (pnl / b) * 100 : 0 };
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────

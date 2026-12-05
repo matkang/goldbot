@@ -191,7 +191,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     const money2 = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
     statsEl.innerHTML = `<div><small>거래 횟수</small><b>${st.n}회</b></div>
       <div><small>누적 손익</small><b class="${st.pnl >= 0 ? 'up' : 'down'}">${st.n ? money2(st.pnl) : '-'}</b><em>${u}</em></div>
-      <div><small>누적 수익률</small><b class="${st.ret >= 0 ? 'up' : 'down'}">${st.n ? `${st.ret >= 0 ? '+' : ''}${st.ret.toFixed(2)}%` : '-'}</b><em>${paperMode ? '시작 금액 대비' : '기록 시작 대비'}</em></div>`;
+      <div><small>누적 수익률</small><b class="${st.ret >= 0 ? 'up' : 'down'}">${st.n ? `${st.ret >= 0 ? '+' : ''}${st.ret.toFixed(2)}%` : '-'}</b><em>${paperMode ? '시작 금액 대비' : '넣은 증거금 대비'}</em></div>`;
     const wb = root.querySelector('#winbar');
     wb.innerHTML = st.n ? `<div class="wb-text"><b>승률 ${st.rate.toFixed(0)}%</b><span><i class="up">${st.wins}승</i> <i class="down">${st.losses}패</i></span></div>
       <div class="wb-bar"><span class="wb-win"></span></div>` : '';
