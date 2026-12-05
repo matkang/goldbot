@@ -104,15 +104,21 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
   S.client = guardClient(M.bybit.createClient(key), S, (M.strategy.LIMITS && M.strategy.LIMITS.maxLev) || MAX_LEV); // 상한은 앱 코드(strategy.LIMITS)를 따라감
   const refresh = async () => { S.wallet = await S.client.wallet(); S.positions = await S.client.positions(); };
   await refresh();
-  // 하루 손실 한도(한국 시간 자정마다 기준 잔고 새로)
+  // 하루 손실 한도(한국 시간 자정마다 기준 새로): 잔고 변화가 아니라 '매매 손익'으로 셈
+  //   = 오늘 끝난 거래 손익 + (지금 미실현 손익 − 기준 때 미실현 손익) → 출금·입금·이체는 손실로 안 셈
   const day = kstDay(Date.now());
-  let g = vals.liveguard && vals.liveguard.day === day ? vals.liveguard : { day, start: S.wallet.equity };
+  const uplNow = (S.positions || []).reduce((a: number, p: any) => a + (Number(p.upl) || 0), 0);
+  let g = vals.liveguard && vals.liveguard.day === day && vals.liveguard.v === 2 ? vals.liveguard : { v: 2, day, at: Date.now(), start: S.wallet.equity, upl0: uplNow };
+  let hist: any[] = [];
+  try { hist = await S.client.closedPnl(100); } catch { /* 다음에 */ }
+  const since = Math.max(Date.parse(`${day}T00:00:00+09:00`), g.at || 0);
+  const dayPnl = hist.filter((h: any) => h.at >= since).reduce((a: number, h: any) => a + (Number(h.pnl) || 0), 0) + (uplNow - (g.upl0 || 0));
   const run = S.run && S.run.on && S.run.env === 'live' && S.run.runner === 'server' ? S.run : null;
-  let note: any = { watch: true };
+  let note: any = { watch: true, dayPnl };
   if (run) {
-    if (S.wallet.equity <= g.start * (1 - DAY_LOSS)) {
-      await engine.stop(`하루 손실 한도(50%) — 오늘 시작 ${fmtN(g.start)} → 지금 ${fmtN(S.wallet.equity)} USDT`);
-      if (n && n.tg_chat) await tgSend(n, `🛑 [실전] 하루 손실 한도 50%에 닿아 오토를 멈췄어요 · 오늘 시작 ${fmtN(g.start)} → 지금 ${fmtN(S.wallet.equity)} USDT`);
+    if (dayPnl <= -g.start * DAY_LOSS) {
+      await engine.stop(`하루 손실 한도(50%) — 오늘 매매 손익 ${sgn(dayPnl)} USDT(오늘 시작 잔고 ${fmtN(g.start)}의 50% = ${fmtN(g.start * DAY_LOSS)})`);
+      if (n && n.tg_chat) await tgSend(n, `🛑 [실전] 하루 손실 한도 50%에 닿아 오토를 멈췄어요 · 오늘 매매 손익 ${sgn(dayPnl)} USDT(시작 잔고 ${fmtN(g.start)}의 절반). 출금·입금은 손실로 안 쳐요`);
       note = { stopped: 'dayloss' };
     } else {
       const syms = [...new Set([...run.symbols, ...S.positions.map((p: any) => p.symbol)])].filter((x) => ALLOWED.includes(x));
@@ -126,7 +132,7 @@ export async function processLive(uid: string, M: any, makeCtx: (S: any, M: any)
     }
   }
   // 끝난 거래 기록(1분마다)
-  try { const hist = await S.client.closedPnl(50); if (hist.length) await putTrades(hist.map((h: any) => ({ user_id: uid, mode: 'live', sym: h.symbol, at: Math.round(h.at), side: h.side, pnl: h.pnl, roe: h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : null, reason: null, src: state.srcOf({ symbol: h.symbol, at: h.at }), lev: h.lev, entry: h.entry, exit: h.exit, qty: h.qty, opened_at: null }))); } catch { /* 다음에 */ }
+  try { if (hist.length) await putTrades(hist.map((h: any) => ({ user_id: uid, mode: 'live', sym: h.symbol, at: Math.round(h.at), side: h.side, pnl: h.pnl, roe: h.qty && h.entry && h.lev ? (h.pnl / (h.qty * h.entry / h.lev)) * 100 : null, reason: null, src: state.srcOf({ symbol: h.symbol, at: h.at }), lev: h.lev, entry: h.entry, exit: h.exit, qty: h.qty, opened_at: null }))); } catch { /* 다음에 */ }
   // 저장: 실전 오토는 서버가 주인이라 겹치면 최신 기록과 합쳐서(주문을 다시 내지 않음)
   const snap = await snapshot(M);
   const after: Record<string, any> = { run: snap.run, logs: snap.logs, tags: snap.tags, meets: snap.meets, liveguard: g };

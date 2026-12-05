@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.9.4';
+const VERSION = '2.9.5';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1177,7 +1177,7 @@ const RENDER = {
     }
     // ☁ 24시간 서버 실전(서버가 풀 수 있게 맡김)
     const ls = cl ? cloud.liveSrv() : null;
-    const SAFE = '<ul class="dim small safe-list"><li>BTC·ETH·SOL·XRP·DOGE만 주문</li><li>레버리지 30배까지</li><li>한 번 진입 증거금은 잔고의 50%까지</li><li>하루 손실이 그날 시작 잔고의 50%에 닿으면 오토를 멈춤</li><li>텔레그램 봇에 /stop → 오토 멈춤 + 서버가 키 사용 중지 · /status → 지금 상태</li></ul>';
+    const SAFE = '<ul class="dim small safe-list"><li>BTC·ETH·SOL·XRP·DOGE만 주문</li><li>레버리지 30배까지</li><li>한 번 진입 증거금은 잔고의 50%까지</li><li>하루 매매 손실(끝난 거래 + 열린 포지션 손익)이 그날 시작 잔고의 50%에 닿으면 오토를 멈춤 · 출금·입금은 손실로 안 셈</li><li>텔레그램 봇에 /stop → 오토 멈춤 + 서버가 키 사용 중지 · /status → 지금 상태</li></ul>';
     let srvCard = '';
     if (cl && (S.key || vb)) {
       if (ls && ls.on) {
