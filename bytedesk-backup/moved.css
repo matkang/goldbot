@@ -1,0 +1,12 @@
+@font-face { font-family: Galmuri; src: url(fonts/Galmuri11.woff2) format('woff2'); }
+@font-face { font-family: Galmuri; font-weight: 700; src: url(fonts/Galmuri11-Bold.woff2) format('woff2'); }
+html, body { margin: 0; background: #15151f; color: #ecebf5; font-family: Galmuri, -apple-system, sans-serif; }
+.moved { max-width: 440px; margin: 0 auto; padding: calc(48px + env(safe-area-inset-top)) 22px 40px; text-align: center; line-height: 1.6; }
+.moved .ic { width: 88px; height: 88px; border-radius: 20px; image-rendering: pixelated; }
+.moved h1 { font-size: 22px; color: #f7c948; margin: 18px 0 6px; }
+.moved p { margin: 8px 0; color: #c9c7d9; font-size: 15px; }
+.moved .go { display: block; margin: 22px 0 12px; padding: 16px; background: #f7c948; color: #1a1a1a; font-weight: 700; font-size: 17px; text-decoration: none; border-radius: 12px; }
+.moved .url { font-size: 13px; color: #8f8da6; word-break: break-all; }
+.moved ol { text-align: left; margin: 22px 0 0; padding: 14px 14px 14px 34px; background: #1f1f2e; border-radius: 12px; font-size: 14px; color: #c9c7d9; }
+.moved li { margin: 6px 0; }
+.moved .safe { margin-top: 18px; font-size: 13px; color: #8f8da6; }

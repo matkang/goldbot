@@ -1,40 +1,13 @@
-// 앱 파일만 캐시(오프라인에서도 열림). 바이비트 요청은 캐시하지 않는다.
-const VERSION = 'bdbak-1.10.0';
-const ASSETS = [
-  './', './index.html', './app.css', './manifest.webmanifest',
-  './js/app.js', './js/state.js', './js/store.js', './js/bybit.js', './js/engine.js', './js/actions.js',
-  './js/strategy.js', './js/ind.js', './js/chart.js', './js/office.js', './js/officeview.js', './js/analysis.js', './js/paper.js', './js/sync.js', './js/backtest.js', './js/closewatch.js',
-  './fonts/Galmuri11.woff2', './fonts/Galmuri11-Bold.woff2',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png', './icons/apple-touch-icon-180.png', './icons/favicon-32.png',
-];
-
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)));
-});
-
+// 이전 버전 정리용 서비스워커 — 예전 앱 저장본을 지우고 스스로 해제한 뒤 화면을 새로 불러 '이전 버전' 안내를 보여줌
+// 새 앱(/bytedesk/, bd-2.9.8 이상)의 저장본은 같은 사이트라도 건드리지 않음
+const OLD = (k) => { const m = /^bd-(\d+)\.(\d+)\.(\d+)$/.exec(k); if (!m) return false; const v = [+m[1], +m[2], +m[3]]; return v[0] < 2 || (v[0] === 2 && (v[1] < 9 || (v[1] === 9 && v[2] < 8))); };
+self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('bdbak-') && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
-});
-
-self.addEventListener('message', (e) => { if (e.data === 'skip') self.skipWaiting(); });
-
-self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  if (url.origin !== self.location.origin || e.request.method !== 'GET') return;
-  // 앱 파일: 항상 서버에 최신인지 물어봄(브라우저 10분 캐시 무시), 인터넷이 없으면 저장본
-  const req = e.request.mode === 'navigate'
-    ? new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' })
-    : new Request(e.request, { cache: 'no-cache' });
-  e.respondWith(
-    fetch(req).then((r) => {
-      if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
-      return r;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((m) => m || caches.match('./index.html'))),
-  );
-});
-
-// 알림을 누르면 앱으로
-self.addEventListener('notificationclick', (e) => {
-  e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => (cs[0] ? cs[0].focus() : self.clients.openWindow('./'))));
+  e.waitUntil((async () => {
+    const ks = await caches.keys();
+    await Promise.all(ks.filter(OLD).map((k) => caches.delete(k)));
+    await self.registration.unregister();
+    const cs = await self.clients.matchAll({ type: 'window' });
+    cs.forEach((c) => c.navigate(c.url).catch(() => {}));
+  })());
 });

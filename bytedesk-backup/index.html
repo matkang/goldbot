@@ -2,77 +2,29 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.bybit.com https://api-demo.bybit.com https://api-testnet.bybit.com wss://stream.bybit.com wss://stream-demo.bybit.com wss://stream-testnet.bybit.com https://api.alternative.me https://api.github.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>바이트데스크</title>
-  <meta name="description" content="로봇 직원들이 일하는 바이비트 자동매매 사무실">
+  <title>바이트데스크 — 새 주소로 옮겼어요</title>
   <meta name="theme-color" content="#15151f">
-  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-  <meta name="apple-mobile-web-app-title" content="바이트데스크">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="moved.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <header id="topbar">
-    <nav id="modes" aria-label="화면 고르기">
-      <button type="button" class="mode-btn" data-mode="office">사무실</button>
-      <button type="button" class="mode-btn" data-mode="trade">트레이딩</button>
-    </nav>
-    <button type="button" id="settings-btn" aria-label="설정">⚙</button>
-  </header>
-  <div id="strip" hidden role="status"></div>
-
-  <main id="main">
-    <section id="panel-office" class="panel" hidden></section>
-    <section id="panel-trade" class="panel" hidden></section>
+  <main class="moved" id="moved">
+    <img class="ic" src="icons/icon-192.png" alt="">
+    <h1>이전 버전이에요</h1>
+    <p>바이트데스크가 새 주소로 옮겼어요.<br>이 앱은 더 이상 쓸 수 없어요.</p>
+    <a class="go" href="https://matkang.github.io/bytedesk/">새 바이트데스크 열기</a>
+    <p class="url">https://matkang.github.io/bytedesk/</p>
+    <ol>
+      <li>위 버튼으로 새 주소를 사파리에서 열어요.</li>
+      <li>공유 버튼 → <b>홈 화면에 추가</b>를 눌러요.</li>
+      <li>새 앱에서 같은 계정으로 로그인해요.</li>
+      <li>이 예전 아이콘은 길게 눌러 지워도 돼요.</li>
+    </ol>
+    <p class="safe">포지션·오토·모의 계좌·거래 기록·텔레그램은 서버에 그대로 있어요.<br>실전 오토도 서버에서 계속 돌고 있어요.</p>
   </main>
-
-  <section class="screen" data-screen="settings" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>설정</h1></header>
-    <div class="screen-body" id="settings-body"></div>
-  </section>
-  <section class="screen" data-screen="backtest" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>백테스트</h1></header>
-    <div class="screen-body" id="backtest-body"></div>
-  </section>
-  <section class="screen" data-screen="sync" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>기기 연동</h1></header>
-    <div class="screen-body" id="sync-body"></div>
-  </section>
-  <section class="screen" data-screen="keys" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>바이비트 연결</h1></header>
-    <div class="screen-body" id="keys-body"></div>
-  </section>
-  <section class="screen" data-screen="auto" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>오토·프로 설정</h1></header>
-    <div class="screen-body" id="auto-body"></div>
-  </section>
-  <section class="screen" data-screen="history" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>매매 기록</h1></header>
-    <div class="screen-body" id="history-body"></div>
-  </section>
-  <section class="screen" data-screen="paper" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>모의 투자</h1></header>
-    <div class="screen-body" id="paper-body"></div>
-  </section>
-  <section class="screen" data-screen="install" hidden>
-    <header class="screen-head"><button type="button" class="back-btn">← 돌아가기</button><h1>홈 화면에 설치</h1></header>
-    <div class="screen-body" id="install-body"></div>
-  </section>
-
-  <div id="sheet" hidden role="dialog" aria-modal="true"></div>
-  <div id="closealert" hidden role="alertdialog" aria-modal="true"></div>
-  <div id="install-banner" hidden>
-    <span>홈 화면에 추가하면 앱처럼 쓸 수 있어요</span>
-    <button type="button" id="ib-go">방법</button>
-    <button type="button" id="ib-close" aria-label="닫기">✕</button>
-  </div>
-  <div id="toast" hidden role="status"></div>
-  <div id="update-toast" hidden role="status"><span>새 버전이 있어요</span><button type="button" id="update-apply">적용</button></div>
 </body>
 </html>
