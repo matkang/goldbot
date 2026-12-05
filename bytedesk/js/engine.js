@@ -308,17 +308,44 @@ async function step(sym, due = ['rule', 'office']) {
   S.run.seen[sym] = an.t;
   await saveRun();
   let sig = an.signal;
+  let meta = null;
   if (cfg.source === 'office' && meetingFn) {
     const m = await meetingFn(sym);
     sig = m && m.final !== 'flat' ? { side: m.final, strength: m.conf >= 75 ? 'strong' : 'weak', price: an.price } : null;
     if (m && m.final !== 'flat') log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+    const g = await officeGate(sym, m, cfg, TFMS[cfg.tf || '5'] || 300e3);
+    if (!g) return;
+    meta = g;
   }
   if (!sig) return;
   if (cfg.skipWeak && sig.strength === 'weak') { log('info', sym, `${short(sym)} 약한 신호 건너뜀`); return; }
   const tk = S.tickers[sym];
   const nowPx = tk && tk.last ? tk.last : sig.price;
   if (Math.abs(nowPx / sig.price - 1) * 100 > cfg.maxMovePct) { log('info', sym, `${short(sym)} 신호 뒤 가격이 너무 움직여 건너뜀`); return; }
-  await open(sym, sig.side, an, nowPx, cfg.source === 'office' ? 'office' : 'rule');
+  await open(sym, sig.side, an, nowPx, cfg.source === 'office' ? 'office' : 'rule', meta);
+}
+
+// 회의 첫 진입 전 한 번 더: ① 확신도가 기준(기본 65%) 이상 ② 같은 방향 판정이 연달아(기본 2번) 나와야
+//   통과하면 기록용 { conf, side, votes } · 아니면 null(이유는 기록에 남김)
+async function officeGate(sym, m, cfg, tfMs) {
+  S.run.ovote = S.run.ovote || {};
+  if (!m || m.final === 'flat') { if (S.run.ovote[sym]) { delete S.run.ovote[sym]; await saveRun(); } return null; }
+  const minConf = cfg.officeMinConf ?? 65;
+  const need = Math.max(1, cfg.officeConfirm ?? 2);
+  if (m.conf < minConf) {
+    delete S.run.ovote[sym]; await saveRun();
+    log('info', sym, `[회의] ${short(sym)} 확신도 ${m.conf}%라 진입 안 함(진입은 ${minConf}% 이상)`);
+    return null;
+  }
+  const v = S.run.ovote[sym];
+  const n = v && v.side === m.final && Date.now() - v.at < tfMs * 2.5 ? v.n + 1 : 1; // 바로 앞 회의와 같은 방향이면 이어서 셈
+  S.run.ovote[sym] = { side: m.final, n, at: Date.now(), conf: m.conf };
+  await saveRun();
+  if (n < need) {
+    log('info', sym, `[회의] ${short(sym)} ${m.final === 'long' ? '롱' : '숏'} 판정 ${n}/${need}번 — 다음 회의에서도 같으면 진입`);
+    return null;
+  }
+  return { conf: m.conf, side: m.final, votes: n };
 }
 
 // 규칙 + 회의 같이: 규칙 신호가 먼저, 없으면 회의. 한 코인엔 포지션 하나(먼저 들어간 쪽이 관리)
@@ -341,9 +368,10 @@ async function stepBoth(sym, due, an, cfg) {
   S.run.seen[key] = slot;
   await saveRun();
   const m = await meetingFn(sym);
-  if (!m || m.final === 'flat' || !m.plan) return;
-  log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
-  await openOffice(sym, m, an);
+  if (m && m.final !== 'flat' && m.plan) log('signal', sym, `[회의] ${short(sym)} ${m.summary} (확신도 ${m.conf}%)`);
+  const g = await officeGate(sym, m && m.plan ? m : null, cfg, TFMS[cfg.officeTf || '15'] || 900e3);
+  if (!g) return;
+  await openOffice(sym, m, an, g);
 }
 
 // 이미 오토 포지션이 있을 때: 같은 방향 신호(규칙) · 판정(회의)이 또 나오면 추가 매수
@@ -458,7 +486,7 @@ async function againstMarket(sym, side, tag, what = '진입') {
   return true;
 }
 
-async function openOffice(sym, m, an) {
+async function openOffice(sym, m, an, meta = null) {
   const cfg = S.settings.auto;
   if (await againstMarket(sym, m.final, '회의')) return;
   const ap = planFn ? planFn(m) : null;
@@ -473,14 +501,15 @@ async function openOffice(sym, m, an) {
   const tp = roundStep(ap.tp, inst.tick);
   const sl = roundStep(ap.sl, inst.tick);
   await S.client.marketOrder({ symbol: sym, side: m.final === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl, linkId: `bd-${Date.now()}` });
-  S.run.trades[sym] = { side: m.final, stage: 1, openedAt: Date.now(), lev, src: 'office', tp: Number(tp), sl: Number(sl) };
+  S.run.trades[sym] = { side: m.final, stage: 1, openedAt: Date.now(), lev, src: 'office', tp: Number(tp), sl: Number(sl), conf: m.conf };
+  if (S.run.ovote) delete S.run.ovote[sym];
   await saveRun();
-  await tagTrade(sym, 'office');
+  await tagTrade(sym, 'office', meta || { conf: m.conf, side: m.final });
   log('open', sym, `[회의] ${short(sym)} ${m.final === 'long' ? '롱' : '숏'} 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp} · 손절 ${sl}`);
   await refreshFn();
 }
 
-async function open(sym, side, an, px, src = 'rule') {
+async function open(sym, side, an, px, src = 'rule', meta = null) {
   const cfg = S.settings.auto;
   if (await againstMarket(sym, side, SRC_NAME[src] || '규칙')) return;
   const pro = S.settings.pro;
@@ -504,8 +533,9 @@ async function open(sym, side, an, px, src = 'rule') {
   const sl0 = ex ? roundStep(ex.sl, inst.tick) : cfg.slPct > 0 ? roundStep(fixedSlPrice(px, side, lev, cfg.slPct), inst.tick) : undefined;
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl: sl0, linkId: `bd-${Date.now()}` });
   S.run.trades[sym] = { side, stage: 1, openedAt: Date.now(), lev, src, ...(ex ? { tp: Number(tp), sl: Number(sl0) } : {}) };
+  if (meta && S.run.ovote) delete S.run.ovote[sym]; // 진입했으니 연속 판정은 처음부터
   await saveRun();
-  await tagTrade(sym, src);
+  await tagTrade(sym, src, meta || (an && an.signal ? { side, strength: an.signal.strength } : null));
   log('open', sym, `${(S.settings.auto.source || 'rule') === 'both' ? `[${SRC_NAME[src]}] ` : ''}${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
   await refreshFn();
   const p = posOf(sym);

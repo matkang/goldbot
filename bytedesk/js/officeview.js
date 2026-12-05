@@ -196,6 +196,16 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     wb.innerHTML = st.n ? `<div class="wb-text"><b>승률 ${st.rate.toFixed(0)}%</b><span><i class="up">${st.wins}승</i> <i class="down">${st.losses}패</i></span></div>
       <div class="wb-bar"><span class="wb-win"></span></div>` : '';
     if (st.n) wb.querySelector('.wb-win').style.width = `${st.rate}%`;
+    // 확신도별 승률(회의 진입 기록이 있는 거래만) — 진입 기준을 정할 근거
+    const withConf = list.filter((x) => x.conf);
+    if (withConf.length >= 3) {
+      const B = [[0, 65, '65% 미만'], [65, 75, '65~74%'], [75, 101, '75% 이상']].map(([lo, hi, label]) => {
+        const g = withConf.filter((x) => x.conf >= lo && x.conf < hi);
+        const w = g.filter((x) => x.pnl > 0).length;
+        return g.length ? `<span>${label} <b class="${w / g.length >= 0.5 ? 'up' : 'down'}">${g.length}전 ${w}승(${Math.round((w / g.length) * 100)}%)</b></span>` : '';
+      }).filter(Boolean);
+      wb.insertAdjacentHTML('beforeend', `<p class="conf-rate small"><span class="dim">회의 확신도별</span> ${B.join(' · ')}</p>`);
+    }
     if (!list.length && all.length) { box.innerHTML = `<p class="dim small">${SRC_LABEL[resSrc]}로 끝난 거래가 아직 없어요.</p>`; return; }
     if (!list.length) { box.innerHTML = `<p class="dim small">아직 끝난 거래가 없어요. ${paperMode ? '모의 투자로' : '실전에서'} 거래가 끝나면 여기에 쌓여요.</p>`; return; }
     const SHOW = 300;
@@ -204,7 +214,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
       const tm = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       const cls = r.pnl >= 0 ? 'up' : 'down';
       return `<div class="res-row4"><b class="rn">${(agg ? st.n : list.length) - i}</b>
-        <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${tabs.hidden ? '' : `<i class="srcb s-${r.src}">${SRC_LABEL[r.src] || ''}</i>`}${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
+        <span class="rc"><b class="${r.side === 'long' ? 'up' : 'down'}">${tabs.hidden ? '' : `<i class="srcb s-${r.src}">${SRC_LABEL[r.src] || ''}</i>`}${short(r.symbol)} ${r.side === 'long' ? '롱' : '숏'}</b><small>${r.lev}배 · ${tm}${r.conf ? ` · 확신 ${r.conf}%` : ''}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span>
         <b class="${cls}">${money2(r.pnl)}</b><b class="${cls}">${r.roe >= 0 ? '+' : ''}${r.roe.toFixed(1)}%</b></div>`;
     }).join('') + `</div><p class="dim small">${st.n > Math.min(list.length, SHOW) ? `최근 ${Math.min(list.length, SHOW)}건만 보여요(합계는 전체 ${st.n}건 기준) · ` : ''}# = 전체 중 몇 번째 거래 · 손익 단위 ${u} · 수익률 = 증거금 대비 · 수수료 포함</p>`;
   }

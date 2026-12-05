@@ -418,3 +418,6 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 /* 옆으로 밀어 화면 넘기기: 움직이는 화면이 바깥으로 삐져나와도 스크롤이 생기지 않게 */
 #main { overflow-x: clip; }
 
+/* 회의 확신도별 승률 한 줄 */
+.conf-rate { margin: 6px 0 0; line-height: 1.6; }
+.conf-rate span { white-space: nowrap; }

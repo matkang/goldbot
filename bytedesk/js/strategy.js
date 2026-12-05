@@ -32,6 +32,8 @@ export const DEFAULTS = Object.freeze({
     maxMovePct: 1,    // 신호 뒤 가격이 이만큼 넘게 움직였으면 진입하지 않음
     addMax: 3,        // 같은 방향 신호(규칙·회의)가 또 나오면 추가 매수 — 한 포지션에 최대 몇 번(0 = 안 함)
     addGapMin: 15,    // 추가 매수 사이 최소 간격(분)
+    officeMinConf: 65, // 회의 첫 진입: 확신도가 이만큼은 돼야(낮은 확신 판정은 건너뜀)
+    officeConfirm: 2,  // 회의 첫 진입: 같은 방향 판정이 연달아 이만큼 나와야(한 번 반짝한 판정 거름)
     addMinConf: 75,   // 회의 추가 매수: 확신도가 이만큼은 돼야
     addConfirm: 2,    // 회의 추가 매수: 같은 방향 판정이 연달아 이만큼 나와야(한 번 더 확인)
     btcAlign: true,   // 5개 코인은 BTC 따라 움직임 → BTC 15분봉 흐름과 반대 방향 진입·추가는 안 함

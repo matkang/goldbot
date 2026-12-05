@@ -1,4 +1,10 @@
 import { S, on, emit, loadSaved, saveSettings, saveRun, log, posOf, unit, modeName, livePnl, srcOf, saveMeet } from './state.js';
+// 끝난 거래의 회의 확신도: 그 코인에서 닫힌 때 이전(3일 안) 가장 최근 '확신도 있는' 진입 기록
+function confOf(sym, at) {
+  let best = null;
+  for (const t of S.tags) if (t.sym === sym && t.conf && t.at <= at && t.at >= at - 3 * 86400e3 && (!best || t.at > best.at)) best = t;
+  return best ? best.conf : null;
+}
 import * as store from './store.js';
 import * as bybit from './bybit.js';
 import * as engine from './engine.js';
@@ -15,7 +21,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.9.5';
+const VERSION = '2.9.6';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -352,7 +358,7 @@ async function cloudHistory(limit) {
     cloud.get(`/rest/v1/trades?mode=eq.${mode}&at=gte.${since}&select=sym,side,qty,entry,exit,pnl,lev,at,roe,reason,src&order=at.desc&limit=${Math.min(300, limit)}`),
     cloud.rpc('trade_stats', { p_mode: mode, p_since: since }),
   ]);
-  const list = (rows || []).map((r) => ({ symbol: r.sym, side: r.side, qty: r.qty, entry: r.entry, exit: r.exit, pnl: r.pnl, lev: r.lev, at: Number(r.at), roe: r.roe ?? 0, reason: r.reason, src: r.src || 'manual' }));
+  const list = (rows || []).map((r) => ({ symbol: r.sym, side: r.side, qty: r.qty, entry: r.entry, exit: r.exit, pnl: r.pnl, lev: r.lev, at: Number(r.at), roe: r.roe ?? 0, reason: r.reason, src: r.src || 'manual', conf: r.src === 'office' ? confOf(r.sym, Number(r.at)) : null }));
   const by = { all: { n: 0, wins: 0, pnl: 0, margin: 0 } };
   for (const a of agg || []) { by[a.src] = { n: a.n, wins: a.wins, pnl: a.pnl, margin: a.margin || 0 }; by.all.n += a.n; by.all.wins += a.wins; by.all.pnl += a.pnl; by.all.margin += a.margin || 0; }
   const base = mode === 'paper' ? paper.state().start : 0; // 실전은 거래마다 넣은 증거금 합계로(tradeStats)
@@ -363,7 +369,7 @@ async function tradeHistory(limit = 50) {
   if (!S.client) return { list: [], base: 0 };
   if (cloud.enabled()) { try { return await cloudHistory(limit); } catch { /* 서버가 안 되면 이 기기 기록으로 */ } }
   const raw = await S.client.closedPnl(limit);
-  const list = raw.map((x) => ({ ...x, src: srcOf(x), roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
+  const list = raw.map((x) => ({ ...x, src: srcOf(x), conf: confOf(x.symbol, x.at), roe: Number.isFinite(x.roe) ? x.roe : (x.qty && x.entry && x.lev ? (x.pnl / (x.qty * x.entry / x.lev)) * 100 : 0) }));
   // 수익률 기준: 모의 = 시작 금액, 실전 = 거래마다 넣은 증거금 합계(tradeStats)
   const base = S.mode === 'paper' ? paper.state().start : 0;
   return { list, base };
@@ -1392,6 +1398,8 @@ const RENDER = {
         ${num('f-trades', '하루 최대 매매', a.maxTrades, 1, 200, 1, '회')}
         ${num('f-addmax', '같은 방향 추가 매수', a.addMax ?? 3, 0, 10, 1, '회까지')}
         ${num('f-addgap', '추가 매수 간격', a.addGapMin ?? 15, 1, 720, 1, '분 이상')}
+        ${num('f-oconf', '회의 진입 확신도', a.officeMinConf ?? 65, 50, 95, 5, '% 이상')}
+        ${num('f-ocnt', '회의 같은 방향 판정 연속', a.officeConfirm ?? 2, 1, 4, 1, '번 나오면 진입')}
         ${num('f-addconf', '추가 매수 확신도(회의)', a.addMinConf ?? 75, 50, 100, 1, '% 이상')}
         ${num('f-addcnt', '같은 방향 판정 연속', a.addConfirm ?? 2, 1, 5, 1, '번 나오면')}
         <p class="dim small">오토 포지션이 있을 때 한 번 더 확인하고 넣어요: 회의는 확신도가 충분한 같은 방향 판정이 연달아 나와야, 규칙은 강한 신호만. 가격이 불리하게 많이 움직였거나 이미 목표의 60% 넘게 간 포지션엔 안 넣어요. 넣으면 1차와 같은 금액만큼 더 넣고 익절·손절을 다시 걸어요. 0회 = 안 함.</p>
@@ -1474,7 +1482,7 @@ const RENDER = {
         S.settings = {
           auto: {
             ...a, officeTf: otf, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, follow: fol, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
-            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), addMinConf: Math.round(n('f-addconf', 50, 100)), addConfirm: Math.round(n('f-addcnt', 1, 5)), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked, btcAlign: $('#f-btcalign').checked,
+            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), officeMinConf: Math.round(n('f-oconf', 50, 95)), officeConfirm: Math.round(n('f-ocnt', 1, 4)), addMinConf: Math.round(n('f-addconf', 50, 100)), addConfirm: Math.round(n('f-addcnt', 1, 5)), hours: n('f-hours', 1, 720), skipWeak: $('#f-weak').checked, btcAlign: $('#f-btcalign').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
           },
@@ -1804,7 +1812,7 @@ function autoSummary(a, pro = S.settings.pro) {
   const lev = pro.on ? '프로(날씨별 배율)' : `${a.lev}배`;
   if (a.exit === 'atr') return `${rule} · ${lev} · 손절 ${a.slAtr} ATR · 익절 ${a.tpAtr} ATR · 1회 위험 ${a.riskPct}% · 물타기 없음`;
   const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
-  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · BTC 흐름 따라' : ''}`;
+  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · BTC 흐름 따라' : ''}${(a.source || 'rule') !== 'rule' ? ` · 회의 확신 ${a.officeMinConf ?? 65}%↑·${a.officeConfirm ?? 2}번 연속` : ''}`;
 }
 // 큰 수익률은 짧게(+12,345% → +12,345%, 소수점 없음)
 const pctBig = (v) => `${signed(v, Math.abs(v) >= 1000 ? 0 : 1)}%`;
