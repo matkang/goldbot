@@ -21,7 +21,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.9.6';
+const VERSION = '2.9.7';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1096,11 +1096,14 @@ async function onTradeClick(e) {
       const swap = S.run && S.run.on && (S.run.env || 'paper') !== S.client.env; // 다른 모드 오토가 도는 중
       const ok = await confirmSheet('오토 모드 켜기', [
         ...(swap ? [`지금 돌고 있는 ${(S.run.env || 'paper') === 'live' ? '실전' : '모의'} 오토는 멈추고 ${S.client.env === 'live' ? '실전' : '모의'} 오토로 바뀌어요.`] : []),
-        `${a.symbols.map(short).join('·')}에서 지표 신호가 나오면 자동으로 진입·추가 진입·익절해요.`,
+        `${a.symbols.map(short).join('·')}에서 ${(a.source || 'rule') === 'office' ? '회의 판정' : (a.source || 'rule') === 'both' ? '지표 신호나 회의 판정' : '지표 신호'}이 나오면 자동으로 진입·추가 진입·익절해요.`,
         `하루 최대 ${a.maxTrades}회(한국 시간 0시마다 새로 셈, 오늘 한 횟수는 다시 켜도 이어짐), ${a.hours}시간 동안. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별(프로)' : `${a.lev}배`}.`,
         `추가 진입은 최대 4차까지 — 손실이 커질수록 더 넣는 방식이라 한 번에 큰 손실이 날 수 있어요.`,
         '원금 손실이 날 수 있고 높은 배율에서는 증거금을 전부 잃을 수 있어요. 주문과 손익의 책임은 본인에게 있어요.',
-        '앱 화면이 켜져 있을 때만 주문해요.',
+        // 누가 돌리는지: 모의는 서버 연결 중이면 서버, 실전은 키를 서버에 맡겼으면 서버 — 아니면 이 기기(화면 켜져 있을 때만)
+        cloud.enabled() && (S.client.env !== 'live' || (cloud.liveSrv() && cloud.liveSrv().on))
+          ? '☁ 24시간 서버가 1분마다 판단하고 주문해요 — 앱을 닫거나 폰을 꺼도 계속돼요.'
+          : '📱 이 기기가 판단해요 — 앱 화면이 켜져 있을 때만 새로 주문해요(바이비트에 걸린 익절·손절은 그대로 작동).',
       ], '동의하고 켜기');
       if (ok) {
         try { if (swap) await engine.stop(`${S.client.env === 'live' ? '실전' : '모의'} 오토로 바꿈`); await engine.start({}); toast('오토 모드를 켰어요'); sfx.play('power'); } catch (err) { toast(bybit.explain(err), true); }

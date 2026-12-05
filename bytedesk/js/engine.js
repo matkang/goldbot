@@ -1,4 +1,4 @@
-// 오토 모드 — 이 앱 화면이 켜져 있는 동안 5분봉이 닫힐 때마다 판단한다.
+// 오토 모드 — 5분봉이 닫힐 때마다 판단한다(서버 연결 중이면 24시간 서버가, 아니면 앱 화면이 켜져 있는 기기가).
 // 이 앱이 연 매매만 관리한다(직접 연 포지션은 건드리지 않음). 한 기기에서 탭 하나만 돌도록 Web Locks로 잠근다.
 import { S, emit, log, saveRun, posOf, unit, tagTrade } from './state.js';
 import { explain, roundStep } from './bybit.js';
