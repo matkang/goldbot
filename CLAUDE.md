@@ -35,6 +35,11 @@
 - 또는 CLI: `mkdir -p supabase/functions/bd && cp bytedesk-server/*.ts supabase/functions/bd/ && supabase functions deploy bd --project-ref ywpdwcnzkykbbqocgzew --no-verify-jwt` (끝나면 `supabase/` 폴더는 지움).
 - 배포 전 `cd bytedesk-tests/server && deno run -A live_test.ts` 통과 확인.
 
+## 클라우드 세션(Claude 앱의 Claude Code)에서 작업할 때
+- 앱은 GitHub Pages가 **`main` 브랜치**를 그대로 내보냄 → 작업 브랜치(`claude/...`)에만 올리면 배포 안 됨. 형이 배포를 원하면 `main`에 합친 뒤 위 배포 순서(4번 `/bd/health` 확인까지)를 끝내야 함.
+- 서버 함수 배포·SQL은 Supabase 커넥터(MCP)가 연결돼 있을 때만 가능. 없으면 형에게 claude.ai에서 Supabase 커넥터 연결을 부탁.
+- 테스트용 브라우저: `pip install playwright && python3 -m playwright install --with-deps chromium`(시스템 크롬이 없으면 `mock.CHROME_PATH`가 None → Playwright 크로미움 사용). Deno는 `curl -fsSL https://deno.land/install.sh | sh` 또는 `npm i -g deno`.
+
 ## 테스트
 - 준비: `pip install playwright && playwright install chromium` · Node 18+ · Deno.
 - `cd bytedesk-tests && python3 full.py`(114개, 약 6분) — 앱 전반. 바꾼 곳에 맞는 파일도 같이: `auto.py`·`auto_both.py`(오토), `live_auto.py`(실전 오토), `office_gate.py`(회의 진입 기준), `srv_ui.py`(서버 실전 카드), `tg_ui.py`(텔레그램), `vault_ui.py`(키 동기화), `swipe_ui.py`(밀어서 화면 넘기기), `fit_test.py`(글자 맞춤).
