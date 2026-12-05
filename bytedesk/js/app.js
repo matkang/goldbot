@@ -15,7 +15,7 @@ import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting } from './analysis.js';
 
-const VERSION = '2.9.1';
+const VERSION = '2.9.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -385,6 +385,82 @@ function route() {
   window.scrollTo(0, 0);
 }
 function go(h) { if (location.hash === `#${h}`) route(); else location.hash = h; }
+
+// ── 옆으로 밀어 사무실 ↔ 트레이딩(인스타처럼 손가락을 따라 움직임) ──
+// 차트·코인 줄·지표 줄·입력칸처럼 원래 옆으로 끄는 곳에서 시작하면 화면을 넘기지 않음
+const SWIPE_ORDER = ['office', 'trade'];
+const NO_SWIPE = 'input, textarea, select, .chart-box, .coin-row, .ind-row, .tape, [data-noswipe]';
+function hScrollable(el) {
+  for (let e = el; e && e !== document.body; e = e.parentElement) {
+    if (e.scrollWidth > e.clientWidth + 2) { const o = getComputedStyle(e).overflowX; if (o === 'auto' || o === 'scroll') return true; }
+  }
+  return false;
+}
+(() => {
+  const main = $('#main');
+  if (!main) return;
+  let st = null;
+  const panelOf = (m) => $(`#panel-${m}`);
+  const reset = (el) => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; };
+  main.addEventListener('touchstart', (e) => {
+    st = null;
+    if (e.touches.length !== 1 || location.hash.replace('#', '') && !SWIPE_ORDER.includes(location.hash.replace('#', ''))) return;
+    if (e.target.closest(NO_SWIPE) || hScrollable(e.target) || document.querySelector('#sheet:not([hidden])')) return;
+    const t = e.touches[0];
+    st = { x: t.clientX, y: t.clientY, t: Date.now(), dx: 0, lock: null, el: panelOf(ui.mode) };
+  }, { passive: true });
+  main.addEventListener('touchmove', (e) => {
+    if (!st) return;
+    const t = e.touches[0];
+    const dx = t.clientX - st.x;
+    const dy = t.clientY - st.y;
+    if (!st.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';
+    }
+    if (st.lock !== 'h') return;
+    e.preventDefault(); // 옆으로 미는 중엔 위아래 스크롤 안 함
+    const i = SWIPE_ORDER.indexOf(ui.mode);
+    const can = dx < 0 ? i < SWIPE_ORDER.length - 1 : i > 0;
+    st.dx = can ? dx : dx * 0.25; // 끝이면 살짝만(고무줄)
+    st.el.style.transition = 'none';
+    st.el.style.transform = `translateX(${st.dx}px)`;
+    st.el.style.opacity = String(1 - Math.min(0.35, Math.abs(st.dx) / innerWidth * 0.5));
+  }, { passive: false });
+  const end = () => {
+    if (!st || st.lock !== 'h') { st = null; return; }
+    const { el, dx, t } = st;
+    st = null;
+    const i = SWIPE_ORDER.indexOf(ui.mode);
+    const to = SWIPE_ORDER[i + (dx < 0 ? 1 : -1)];
+    const fast = Math.abs(dx) / Math.max(1, Date.now() - t) > 0.5;
+    if (!to || !(Math.abs(dx) > innerWidth * 0.25 || (fast && Math.abs(dx) > 40))) { // 덜 밀었으면 제자리로
+      el.style.transition = 'transform .2s ease-out, opacity .2s';
+      el.style.transform = ''; el.style.opacity = '';
+      setTimeout(() => reset(el), 220);
+      return;
+    }
+    const dir = dx < 0 ? -1 : 1;
+    el.style.transition = 'transform .16s ease-in, opacity .16s';
+    el.style.transform = `translateX(${dir * innerWidth}px)`;
+    el.style.opacity = '0.4';
+    setTimeout(() => {
+      reset(el);
+      go(to);
+      const nx = panelOf(to);
+      nx.style.transition = 'none';
+      nx.style.transform = `translateX(${-dir * innerWidth * 0.35}px)`;
+      nx.style.opacity = '0.4';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        nx.style.transition = 'transform .2s ease-out, opacity .2s';
+        nx.style.transform = ''; nx.style.opacity = '';
+        setTimeout(() => reset(nx), 230);
+      }));
+    }, 160);
+  };
+  main.addEventListener('touchend', end, { passive: true });
+  main.addEventListener('touchcancel', end, { passive: true });
+})();
 
 // ── 상단 띠 ───────────────────────────────────────────────────
 // 화면 맨 위: 오토 실행 중 표시(어느 화면에서든)

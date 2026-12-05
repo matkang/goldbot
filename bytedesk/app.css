@@ -414,3 +414,7 @@ p.sum.small { font-size: 12.5px; margin: 2px 0; }
 .coin-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; overflow: visible; padding-bottom: 0; }
 .coin-row .chip { width: 100%; min-width: 0; height: 54px; padding: 6px 2px; justify-content: center; overflow: hidden; }
 .coin-row .croe { display: block; width: 100%; text-align: center; white-space: nowrap; overflow: hidden; }
+
+/* 옆으로 밀어 화면 넘기기: 움직이는 화면이 바깥으로 삐져나와도 스크롤이 생기지 않게 */
+#main { overflow-x: clip; }
+
