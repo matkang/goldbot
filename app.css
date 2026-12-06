@@ -639,3 +639,5 @@ canvas.pix, .pro-ico { border: 0; border-radius: 16px; }
 .tag.plate.on { box-shadow: 0 0 10px #ffe066; }
 #settings-btn { font-size: 21px; line-height: 1; }
 #tfs button, #inds button, .pro-chips span, .ptabs button, .wxchip, .pill, .env { border-radius: 999px !important; }
+.auto-more-h { margin: 26px 4px 6px; font-family: var(--round); font-weight: 400; font-size: 21px; color: var(--accent); }
+.auto-more-h small { display: block; font: 12.5px/1.4 -apple-system, system-ui, sans-serif; color: var(--dim); margin-top: 2px; }

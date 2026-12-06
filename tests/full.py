@@ -295,7 +295,7 @@ with sync_playwright() as pw:
     s = idb(pg, 'settings')
     check('C14 진입 신호=회의 판정, 프로 모드 저장', s['auto']['source'] == 'office' and s['pro']['on'])
     pg.goto(URL); pg.wait_for_timeout(2000); pg.click('[data-mode=trade]'); pg.wait_for_timeout(800)
-    check('C15 오토 카드에 회의 판정·프로 표시', '회의 판정' in txt(pg, '#autocard') and '프로' in txt(pg, '#autocard'))
+    check('C15 오토 카드에 회의 판정·날씨별 배율 표시(프로 글자 없음)', '회의 판정' in txt(pg, '#autocard') and '날씨별' in txt(pg, '#autocard') and '프로' not in txt(pg, '#autocard'), txt(pg, '#autocard')[:200])
     pg.click('[data-act=autostart]'); pg.wait_for_timeout(300); confirm(pg); pg.wait_for_timeout(500)
     calls0 = getattr(m, 'oi_calls', 0)
     cur = m.last(); m.bar('XAUUSDT', cur, cur + 3)

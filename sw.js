@@ -1,6 +1,6 @@
 // 앱 파일만 캐시(오프라인에서도 열림). 바이비트 요청은 캐시하지 않는다.
 // 캐시 이름 앞글자 gd- — 같은 사이트의 바이트데스크(bd-) 저장본은 건드리지 않음. 예전 Gold Bot 저장본(goldbot-…)은 지움
-const VERSION = 'gd-1.1.0';
+const VERSION = 'gd-1.2.0';
 const ASSETS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './js/app.js', './js/state.js', './js/store.js', './js/bybit.js', './js/engine.js', './js/actions.js',

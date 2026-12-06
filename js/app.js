@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -476,8 +476,10 @@ function tradeStats(list, base, agg = null) {
 }
 
 // ── 라우팅 ────────────────────────────────────────────────────
-const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync', 'backtest', 'cloud', 'guide', 'pro', 'manual'];
+const SCREENS = ['settings', 'keys', 'auto', 'history', 'install', 'paper', 'sync', 'backtest', 'cloud', 'guide', 'manual']; // 'pro'는 오토 설정 안으로 합침
 function route() {
+  // 예전 프로 모드 주소(#pro) → 오토 모드 설정의 '추가 기능' 칸으로
+  if (location.hash === '#pro') { history.replaceState(null, '', '#auto'); route(); const m = $('#more'); if (m) m.scrollIntoView(); return; }
   const h = location.hash.replace('#', '') || ui.mode;
   const screen = SCREENS.includes(h) ? h : null;
   if (!screen && (h === 'office' || h === 'trade')) ui.mode = h;
@@ -1109,7 +1111,7 @@ function renderAuto() {
     const elsewhere = S.run.env === 'live' && S.run.runner !== 'server' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
       ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' && S.run.runner !== 'server' ? `<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>${cloud.enabled() ? '' : `<p class="warn" id="dup-warn">${DUP_WARN}</p>`}` : ''}
-      <p class="dim">오늘 ${(S.run.day === engine.kstDay() ? S.run.count : 0) + ownN}/${S.run.maxTrades}회(끝남 ${S.run.day === engine.kstDay() ? S.run.count : 0} · 진행 ${ownN}${trades.length > ownN ? ` · 이어받음 ${trades.length - ownN}` : ''}) · 횟수는 매일 0시에 새로 · ${S.run.until > 0 ? `남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분` : '끄기 전까지 계속'}${pro ? ' · 프로 모드' : ''}</p>
+      <p class="dim">오늘 ${(S.run.day === engine.kstDay() ? S.run.count : 0) + ownN}/${S.run.maxTrades}회(끝남 ${S.run.day === engine.kstDay() ? S.run.count : 0} · 진행 ${ownN}${trades.length > ownN ? ` · 이어받음 ${trades.length - ownN}` : ''}) · 횟수는 매일 0시에 새로 · ${S.run.until > 0 ? `남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분` : '끄기 전까지 계속'}${pro ? ' · 날씨별 배율' : ''}</p>
       ${S.run.pauseUntil && S.run.pauseUntil > Date.now() ? `<p class="warn" id="brake-on">⏸ 손실 브레이크 — 한국 시간 ${new Date(S.run.pauseUntil + 9 * 3600e3).toISOString().slice(11, 16)}까지 새 진입을 쉬어요(열린 포지션 관리는 계속)</p>
       <button type="button" class="btn ghost" data-act="brakeoff" id="brake-off">손실 브레이크 풀기</button>` : ''}
       <p class="dim">${autoSummary(a)}</p>
@@ -1240,7 +1242,7 @@ async function onTradeClick(e) {
         ...(openPos.length ? [`⚠ 지금 바이비트에 열린 포지션이 있어요(${openPos.join('·')}). 다른 곳의 오토가 연 것일 수 있어요.`] : []),
         ...(swap ? [`지금 돌고 있는 ${(S.run.env || 'paper') === 'live' ? '실전' : '모의'} 오토는 멈추고 ${S.client.env === 'live' ? '실전' : '모의'} 오토로 바뀌어요.`] : []),
         `${a.symbols.map(short).join('·')}에서 ${(a.source || 'rule') === 'office' ? '회의 판정' : (a.source || 'rule') === 'both' ? '지표 신호나 회의 판정' : '지표 신호'}이 나오면 자동으로 진입·추가 진입·익절해요.`,
-        `하루 최대 ${a.maxTrades}회(한국 시간 0시마다 새로 셈, 오늘 한 횟수는 다시 켜도 이어짐), ${Number(a.hours) > 0 ? `${a.hours}시간 동안` : '끄기 전까지 계속'}. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별(프로)' : `${a.lev}배`}.`,
+        `하루 최대 ${a.maxTrades}회(한국 시간 0시마다 새로 셈, 오늘 한 횟수는 다시 켜도 이어짐), ${Number(a.hours) > 0 ? `${a.hours}시간 동안` : '끄기 전까지 계속'}. 1차 증거금은 사용 가능 잔고의 ${a.firstPct}%, 배율 ${S.settings.pro.on ? '날씨별' : `${a.lev}배`}.`,
         `추가 진입은 최대 4차까지 — 손실이 커질수록 더 넣는 방식이라 한 번에 큰 손실이 날 수 있어요.`,
         '원금 손실이 날 수 있고 높은 배율에서는 증거금을 전부 잃을 수 있어요. 주문과 손익의 책임은 본인에게 있어요.',
         // 누가 돌리는지: 모의는 서버 연결 중이면 서버, 실전은 키를 서버에 맡겼으면 서버 — 아니면 이 기기(화면 켜져 있을 때만)
@@ -1323,9 +1325,9 @@ function proIntro() {
       if (e.target.closest('[data-pm="replay"]')) { pmPlay(m); return; }
       if (e.target.closest('[data-pm="toggles"]')) {
         m.hidden = true;
-        if (location.hash !== '#pro') go('pro');
+        if (location.hash !== '#auto') go('auto');
         setTimeout(() => { // 첫 켬/끔 카드로 — 위에 붙어 있는 막대(topbar)에 가리지 않게
-          const f = document.querySelector('#pro-body .pro-f'); const tb = $('#topbar');
+          const f = document.querySelector('#auto-more .pro-f'); const tb = $('#topbar');
           if (f) window.scrollTo({ top: f.getBoundingClientRect().top + window.scrollY - (tb ? tb.getBoundingClientRect().height : 0) - 8, behavior: 'smooth' });
         }, 60);
       }
@@ -1337,13 +1339,13 @@ function proIntro() {
   const st = (k) => `<i class="pm-st${p[k] ? ' on' : ''}">${p[k] ? '켬' : '끔'}</i>`;
   const num = (to, suf) => `<b class="pm-num" data-to="${to}" data-suf="${suf}">${to}${suf}</b>`;
   const bars = (a, b, max) => `<div class="pm-bars">
-      <span>일반</span><i class="pm-bar"><u data-w="${((a / max) * 100).toFixed(1)}"></u></i><em>${a}</em>
-      <span>프로</span><i class="pm-bar pro"><u data-w="${((b / max) * 100).toFixed(1)}"></u></i><em class="pro">${b}</em></div>`;
+      <span>끔</span><i class="pm-bar"><u data-w="${((a / max) * 100).toFixed(1)}"></u></i><em>${a}</em>
+      <span>켬</span><i class="pm-bar pro"><u data-w="${((b / max) * 100).toFixed(1)}"></u></i><em class="pro">${b}</em></div>`;
   const tile = (t, txt, w, storm) => `<div class="${storm ? 'storm' : ''}"><span class="ic">${WEATHER[t].icon}</span><b>${WEATHER[t].name}</b>
       <small class="${storm && p.stormOn ? 'cut' : ''}">${txt}</small><i class="pm-bar${storm && p.stormOn ? ' pro' : ''}"><u data-w="${w}"></u></i></div>`;
   m.innerHTML = `<div class="pm-card">
-    <h3 class="pm-t">프로 모드 한눈에</h3>
-    <p class="pm-sub">일반 오토 모드와 비교</p>
+    <h3 class="pm-t">추가 기능 한눈에</h3>
+    <p class="pm-sub">기능을 껐을 때와 켰을 때 비교</p>
     <section class="pm-box gold" data-pf="addSpeed"><div class="pm-h">추가 진입 속도 조절 ${st('addSpeed')}</div>
       <div class="pm-big">${num(2, '배')}<span>빠른 추가 진입</span></div>
       ${bars(100, 200, 200)}
@@ -1404,9 +1406,8 @@ const RENDER = {
       <button type="button" data-go="guide"><b>📘 가이드</b><span>처음 쓰는 법 · 바이비트 API 키 만들기 · 종목·쉬는 시간 · 자주 묻는 질문</span></button>
       <button type="button" data-go="paper"><b>모의 투자</b><span>${S.mode === 'paper' ? '사용 중 · ' : ''}시작 금액·초기화</span></button>
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : cloud.enabled() && cloud.vault() ? '연결 안 됨 · 🔑 다른 기기 키 있음' : '연결 안 됨'}</span></button>
-      <button type="button" data-go="auto"><b>오토 모드 설정</b><span>진입 신호·배율·비중·익절·추가 진입·자동 손절</span></button>
+      <button type="button" data-go="auto"><b>오토 모드 설정</b><span>진입 신호·배율·비중·익절·추가 진입·자동 손절 · 추가 기능(날씨별 배율·폭풍 비중 줄임·거미줄 진입·흐름 뚜렷) · 변동성 레이더</span></button>
       <button type="button" data-go="manual"><b>🗳 회의 진입 설정(수동)</b><span>사무실에서 직접 연 회의로 진입할 때 · 증거금·배율·익절/손절·최소 확신도·판정 바로 진입</span></button>
-      <button type="button" data-go="pro"><b>⚡ 프로 모드 설정 · 변동성 레이더</b><span>날씨별 배율·폭풍 비중 줄임·거미줄 진입·흐름 뚜렷 등 켬/끔 · 종목별 날씨</span></button>
       ${cloud.OFF ? '' : `<button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : 'Google로 로그인하면 폰·패드를 꺼도 모의 투자·오토 모드가 계속 돌아요'}</span></button>`}
       <button type="button" data-go="sync"><b>⇄ 기기 연동(깃허브)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '폰·패드·컴퓨터에서 같은 설정·기록 보기 · 깃허브 토큰 필요'}</span></button>
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
@@ -1718,8 +1719,10 @@ const RENDER = {
         ${num('f-slafter', '몇 차 진입 뒤부터', a.slAfterStage, 1, 4, 1, '차')}
         ${num('f-sldist', '청산가까지 거리의', a.slDistPct, 10, 98, 1, '% 지점')}
       </section>
-      <button type="button" class="btn ghost wide" data-act="pro">⚡ 프로 모드 설정은 따로 있어요 — 날씨별 배율·폭풍 비중·거미줄 진입 등</button>
-      <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>`;
+      <div class="row2"><button type="button" class="btn ghost" data-act="defaults">기본값으로</button><button type="button" class="btn primary" data-act="save">저장</button></div>
+      <h3 class="auto-more-h" id="more">⚡ 추가 기능 <small class="dim">켜고 끄면 바로 저장돼요</small></h3>
+      <div id="auto-more"></div>`;
+    RENDER.pro($('#auto-more'));
     let syms = [...a.symbols];
     let src = ['office', 'both'].includes(a.source) ? a.source : 'rule';
     let otf = a.officeTf || '15';
@@ -1747,9 +1750,9 @@ const RENDER = {
       }
       const b = e.target.closest('[data-act]');
       if (!b) return;
-      if (b.dataset.act === 'pro') { go('pro'); return; }
+      if (b.dataset.act === 'pro') { $('#more').scrollIntoView({ behavior: 'smooth' }); return; }
       if (b.dataset.act === 'manual') { go('manual'); return; }
-      if (b.dataset.act === 'defaults') { S.settings = { ...S.settings, auto: { ...merge(null).auto, follow: a.follow } }; await saveSettings(); RENDER.auto(); toast('오토 설정을 기본값으로 돌렸어요(프로·회의 진입 설정은 그대로)'); return; }
+      if (b.dataset.act === 'defaults') { S.settings = { ...S.settings, auto: { ...merge(null).auto, follow: a.follow } }; await saveSettings(); RENDER.auto(); toast('오토 설정을 기본값으로 돌렸어요(추가 기능·회의 진입 설정은 그대로)'); return; }
       if (b.dataset.act !== 'save') return;
       if (!syms.length) { toast('종목을 하나 이상 고르세요', true); return; }
       const n = (id, min, max) => {
@@ -1771,7 +1774,7 @@ const RENDER = {
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
           },
-          pro: { ...S.settings.pro }, // 프로 설정은 프로 모드 화면에서(여기선 그대로 둠)
+          pro: { ...S.settings.pro }, // 추가 기능은 아래 칸에서 켜고 끄면 바로 저장(여기선 그대로 둠)
         };
         await saveSettings();
         toast(S.run && S.run.on ? '저장했어요 — 다음 판단부터 적용돼요' : '저장했어요');
@@ -2001,8 +2004,7 @@ const RENDER = {
     };
   },
 
-  pro() {
-    const el = screenBody('pro');
+  pro(el = $('#auto-more')) {
     const p = S.settings.pro;
     const a = S.settings.auto;
     const ws = S.run && S.run.webStat;
@@ -2022,14 +2024,14 @@ const RENDER = {
     const lv = p.levByWeather || {};
     const openN = Object.keys((S.run && S.run.on && S.run.trades) || {}).length;
     el.innerHTML = `
-      <button type="button" class="pro-what" data-act="prowhat"><span>프로 모드란?</span><b>일반 오토와 한눈에 비교 ▸</b></button>
+      <button type="button" class="pro-what" data-act="prowhat"><span>추가 기능 한눈에</span><b>켰을 때와 비교 ▸</b></button>
       <section class="card pro-gain"><div class="card-h"><b>🕸 거미줄로 본 이득</b></div>
         ${ws && ws.n ? `<div class="big" id="web-gain">${usd(ws.gain, true)}</div>
           <p class="dim small">거미줄 진입 ${ws.n}번 · 10칸 다 채움 ${ws.full}번 — 첫 가격에 한 번에 들어갔을 때보다 싸게(롱)·비싸게(숏) 산 만큼이에요. 끝난 손익이 아니라 들어간 가격 차이예요.</p>`
           : `<div class="big dim" id="web-gain">아직 기록이 없어요</div><p class="dim small">거미줄 진입을 켜고 오토가 들어가면 여기에 쌓여요(${S.run && S.run.env === 'live' ? '실전' : '모의'} 오토 기준).</p>`}
       </section>
       <section class="pro-sum"><div class="pro-ring${onN ? '' : ' off'}"><b id="pro-n">${onN}/${feats.length}</b><small>켜짐</small></div>
-        <div><b>프로 기능</b><p class="dim small">오토 모드(모의·실전, 기기·서버 모두)에 바로 적용돼요.</p>
+        <div><b>추가 기능</b><p class="dim small">오토 모드(모의·실전)에 바로 적용돼요.</p>
         <div class="pro-chips">${feats.map((f) => `<span class="${p[f.k] ? 'on' : ''}">${f.chip}</span>`).join('')}</div></div></section>
       ${card('stormOn', 'storm', '폭풍 비중 줄임',
         `날씨가 <b>폭풍</b>(5분봉 흔들림이 최근 기록 상위 20%)이면 1차 증거금을 ${p.stormFirstCut}% 줄여서 들어가요. 예전 '폭풍 때 1차 비중 줄이기'와 똑같이 작동해요(규칙+회의 모드의 회의 판정 진입은 그대로).`,
@@ -2059,7 +2061,7 @@ const RENDER = {
       <section class="card wx-legend"><div class="card-h"><b>날씨 보는 법</b></div>
         <div>☀️ <b>맑음</b> — 흔들림 하위 50% · ${p.on ? `배율 ${lv.clear}배` : `배율 ${a.lev}배(날씨별 배율 꺼짐)`}</div>
         <div>⛅ <b>흐림</b> — 50~80% · ${p.on ? `배율 ${lv.cloudy}배` : `배율 ${a.lev}배`}</div>
-        <div>⛈️ <b>폭풍</b> — 상위 20% · ${p.on ? `배율 ${lv.storm}배` : `배율 ${a.lev}배`} · ${p.stormOn ? `프로 1차 비중 ${p.stormFirstCut}% 줄임` : '1차 비중 그대로(폭풍 비중 줄임 꺼짐)'}</div>
+        <div>⛈️ <b>폭풍</b> — 상위 20% · ${p.on ? `배율 ${lv.storm}배` : `배율 ${a.lev}배`} · ${p.stormOn ? `1차 비중 ${p.stormFirstCut}% 줄임` : '1차 비중 그대로(폭풍 비중 줄임 꺼짐)'}</div>
       </section>
       <section class="card" id="wxlev"><div class="card-h"><b>날씨별 배율</b><span class="dim">시장 날씨 따라</span></div>
         <label class="field sw"><span>날씨별 배율 켜기(끄면 오토 설정의 배율 ${a.lev}배 하나로)</span><input type="checkbox" id="f-pro" ${p.on ? 'checked' : ''}></label>
@@ -2068,6 +2070,7 @@ const RENDER = {
         <button type="button" class="btn primary wide" data-act="wxsave">날씨별 배율 저장</button>
       </section>`;
     el.onclick = async (e) => {
+      e.stopPropagation(); // 오토 설정 화면 안에 있을 때 그 화면 버튼 처리와 안 섞이게
       const g = e.target.closest('[data-go]');
       if (g) { go(g.dataset.go); return; }
       if (e.target.closest('[data-act="prowhat"]')) { proIntro(); return; }
@@ -2075,14 +2078,14 @@ const RENDER = {
         const n = (id) => { const v = Number($(`#${id}`).value); if (!Number.isFinite(v)) throw new Error('숫자를 확인하세요'); return Math.round(Math.min(100, Math.max(1, v))); };
         try {
           S.settings.pro = { ...S.settings.pro, on: $('#f-pro').checked, levByWeather: { clear: n('f-wc'), cloudy: n('f-wy'), storm: n('f-ws') } };
-          await saveSettings(); toast(S.run && S.run.on ? '저장했어요 — 다음 진입부터 적용돼요' : '저장했어요'); RENDER.pro();
+          await saveSettings(); toast(S.run && S.run.on ? '저장했어요 — 다음 진입부터 적용돼요' : '저장했어요'); RENDER.pro(el);
         } catch (err) { toast(err.message, true); }
         return;
       }
       const cut = e.target.closest('[data-cut]');
       if (cut) {
         S.settings.pro = { ...S.settings.pro, stormFirstCut: Number(cut.dataset.cut) };
-        await saveSettings(); toast(`폭풍 때 1차 비중을 ${cut.dataset.cut}% 줄여요`); RENDER.pro(); return;
+        await saveSettings(); toast(`폭풍 때 1차 비중을 ${cut.dataset.cut}% 줄여요`); RENDER.pro(el); return;
       }
       const t = e.target.closest('[data-pro]');
       if (!t) return;
@@ -2098,7 +2101,7 @@ const RENDER = {
       S.settings.pro = { ...S.settings.pro, [k]: next };
       await saveSettings();
       toast(`${name} ${next ? '켰어요' : '껐어요'}`);
-      RENDER.pro();
+      RENDER.pro(el);
     };
   },
 
@@ -2285,7 +2288,7 @@ const SRC_LABEL = { rule: '규칙', office: '회의', manual: '수동' };
 // 오토 설정 한 줄 요약
 function autoSummary(a, pro = S.settings.pro) {
   const rule = RULES[a.rule || 'rsibb'].name;
-  const lev = pro.on ? '프로(날씨별 배율)' : `${a.lev}배`;
+  const lev = pro.on ? '날씨별 배율' : `${a.lev}배`;
   if (a.exit === 'atr') return `${rule} · ${lev} · 손절 ${a.slAtr} ATR · 익절 ${a.tpAtr} ATR · 1회 위험 ${a.riskPct}% · 물타기 없음`;
   const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
   return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · 15분 흐름 따라' : ''}${a.mktHours !== false ? ' · 쉬는 시간 쉼' : ''}${(a.source || 'rule') !== 'rule' ? ` · 회의 확신 ${a.officeMinConf ?? 65}%↑${(a.officeConfirm ?? 1) > 1 ? `·${a.officeConfirm}번 연속` : ''}` : ''}`;
@@ -2484,7 +2487,7 @@ async function applyVariant(i) {
   const tf = V.tf;
   const lines = [`'${v.name}' 설정을 오토 모드에 넣어요.`];
   if (tf !== (S.settings.auto.tf || '5')) lines.push(`판단하는 봉도 ${TF_NAME[tf]}으로 바꿔요(백테스트와 같게).`);
-  if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 프로 모드(날씨별 배율)는 꺼요.');
+  if (v.noPro && S.settings.pro.on) lines.push('이 설정은 배율을 정해 두는 거라 날씨별 배율은 꺼요.');
   if (S.run && S.run.on) lines.push('오토 모드가 켜져 있으면 다음 판단부터 적용돼요.');
   if (S.settings.auto.source === 'office') lines.push('진입 신호를 회의 판정에서 지표 신호로 바꿔요(백테스트와 같게).');
   if (S.settings.auto.source === 'both') lines.push('진입 신호는 "둘 다(규칙+회의)" 그대로 두고 규칙 쪽 설정만 바꿔요.');
@@ -2634,7 +2637,7 @@ async function boot() {
 
   on((what) => {
     if (what === 'run') brakeAlert();
-    if ((what === 'bars' || what === 'run' || what === 'settings') && location.hash === '#pro' && !document.querySelector('#sheet:not([hidden])') && !wxDirty()) RENDER.pro();
+    if ((what === 'bars' || what === 'run' || what === 'settings') && location.hash === '#auto' && $('#auto-more') && !document.querySelector('#sheet:not([hidden])') && !wxDirty()) RENDER.pro($('#auto-more'));
     renderStrip();
     updateOffice(what);
     if (!$('#panel-trade').hidden) {

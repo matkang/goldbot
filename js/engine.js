@@ -569,7 +569,7 @@ async function againstMarket(sym, side, tag, what = '진입') {
   const md = await marketDir(sym);
   const same = !!md && (md === 'up') === (side === 'long');
   if (strictOn() && what === '진입' && !same) {
-    log('info', sym, `[${tag}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} 진입 판단이지만 15분 흐름이 ${md ? `반대(${md === 'up' ? '오름' : '내림'})` : '뚜렷하지 않아'} 건너뜀(프로: 흐름 뚜렷할 때만)`);
+    log('info', sym, `[${tag}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} 진입 판단이지만 15분 흐름이 ${md ? `반대(${md === 'up' ? '오름' : '내림'})` : '뚜렷하지 않아'} 건너뜀(흐름 뚜렷할 때만 켬)`);
     return true;
   }
   if (S.settings.auto.btcAlign === false || !md || same) return false;
