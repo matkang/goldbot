@@ -2,7 +2,7 @@
 import { bb, sma, ema, rsi } from './ind.js';
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const FONT = '10px -apple-system, system-ui, sans-serif';
+const FONT = '10px Galmuri11, ui-monospace, monospace';
 
 // 금(수천 달러) 소수 2자리 · 은·원유(수십 달러) 3자리
 function fmt(p) {

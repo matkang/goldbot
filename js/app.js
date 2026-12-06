@@ -22,7 +22,7 @@ import { createOfficeView, symSelect } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1290,9 +1290,8 @@ const PIX = {
 const PIX_PAL = { g: '#8a8fb0', y: '#f5c842', o: '#f5a623', w: '#c9cbe6', c: '#5fd0e3', p: '#c08bff' };
 function pixIcon(rows) {
   let r = '';
-  // 칸마다 동그란 점(도트)으로 — 네모 픽셀 대신 둥글게
-  rows.forEach((row, y) => [...row].forEach((ch, x) => { if (PIX_PAL[ch]) r += `<circle cx="${x + 0.5}" cy="${y + 0.5}" r="0.46" fill="${PIX_PAL[ch]}"/>`; }));
-  return `<svg class="pro-ico" viewBox="-1 -1 ${rows[0].length + 2} ${rows.length + 2}" aria-hidden="true">${r}</svg>`;
+  rows.forEach((row, y) => [...row].forEach((ch, x) => { if (PIX_PAL[ch]) r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${PIX_PAL[ch]}"/>`; }));
+  return `<svg class="pro-ico" viewBox="-1 -1 ${rows[0].length + 2} ${rows.length + 2}" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
 }
 // 반원 게이지: 왼쪽 0(잔잔) → 오른쪽 1(출렁). 초록 0~0.5 · 노랑 0.5~0.8 · 빨강 0.8~1
 function gaugeSvg(pct, big = false) {
@@ -1420,7 +1419,7 @@ const RENDER = {
       <button type="button" data-act="update"><b>업데이트 확인</b><span id="updsub">지금 v${VERSION} · 새 버전은 자동으로 바뀌어요 · 누르면 지금 확인</span></button>
       <button type="button" data-go="install"><b>홈 화면에 설치</b><span>아이폰·안드로이드</span></button>
       <button type="button" data-act="reset" class="danger-t"><b>이 기기 데이터 지우기</b><span>키·설정·기록 삭제</span></button>
-    </nav><p class="dim center">Gold Desk v${VERSION} · 이 앱은 투자 조언이 아니에요 · <a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a><br>글꼴: 주아(Jua, SIL OFL 1.1)</p>`;
+    </nav><p class="dim center">Gold Desk v${VERSION} · 이 앱은 투자 조언이 아니에요 · <a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a><br>글꼴: 갈무리(Galmuri, SIL OFL 1.1)</p>`;
     el.onclick = async (e) => {
       const g = e.target.closest('[data-go]');
       if (g) { go(g.dataset.go); return; }
@@ -2477,7 +2476,7 @@ function drawBtCurve(r) {
   g.strokeStyle = r.end >= r.start ? '#2fd47a' : '#ff5c6c'; g.lineWidth = 2; g.beginPath();
   r.curve.forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v))));
   g.stroke();
-  g.fillStyle = '#9a98b3'; g.font = '11px -apple-system, system-ui, sans-serif';
+  g.fillStyle = '#9a98b3'; g.font = '11px Galmuri11, sans-serif';
   g.fillText(`최고 ${money(hi, 0)}`, 4, 11); g.fillText(`최저 ${money(lo, 0)}`, 4, h - 3);
   g.textAlign = 'right';
   g.fillText(new Date(t0).toLocaleDateString('ko-KR'), w - 4, 11);

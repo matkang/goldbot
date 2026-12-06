@@ -1,11 +1,11 @@
 // 앱 파일만 캐시(오프라인에서도 열림). 바이비트 요청은 캐시하지 않는다.
 // 캐시 이름 앞글자 gd- — 같은 사이트의 바이트데스크(bd-) 저장본은 건드리지 않음. 예전 Gold Bot 저장본(goldbot-…)은 지움
-const VERSION = 'gd-1.2.1';
+const VERSION = 'gd-1.2.2';
 const ASSETS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './js/app.js', './js/state.js', './js/store.js', './js/bybit.js', './js/engine.js', './js/actions.js',
   './js/strategy.js', './js/ind.js', './js/chart.js', './js/office.js', './js/officeview.js', './js/analysis.js', './js/paper.js', './js/sync.js', './js/backtest.js', './js/closewatch.js', './js/cloud.js', './js/sfx.js', './js/keyvault.js', './js/guide.js', './privacy.html',
-  './fonts/jua/jua.css',
+  './fonts/Galmuri11.woff2', './fonts/Galmuri11-Bold.woff2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png', './icons/apple-touch-icon-180.png', './icons/favicon-32.png',
 ];
 
