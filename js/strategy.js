@@ -5,6 +5,8 @@ import { rsi, bb, ema, atr } from './ind.js';
 //   바이트데스크(코인)와 겹치는 종목은 하나도 없음
 export const COINS = ['XAUUSDT', 'XAGUSDT', 'CLUSDT', 'USDJPYUSDT', 'EURUSDUSDT', 'GBPUSDUSDT', 'SPYUSDT', 'QQQUSDT'];
 export const NAMES = { XAUUSDT: '금', XAGUSDT: '은', CLUSDT: '원유', USDJPYUSDT: '달러/엔', EURUSDUSDT: '유로/달러', GBPUSDUSDT: '파운드', SPYUSDT: 'S&P500', QQQUSDT: '나스닥100' };
+// 종목 고르기 상자의 묶음
+export const SYM_GROUPS = [['원자재', ['XAUUSDT', 'XAGUSDT', 'CLUSDT']], ['환율', ['USDJPYUSDT', 'EURUSDUSDT', 'GBPUSDUSDT']], ['미국 지수', ['SPYUSDT', 'QQQUSDT']]];
 // 종목마다 기준 시장: cme = 미국 선물(금·은·원유) · fx = 외환 · us = 미국 증시(ETF)
 export const KIND = { XAUUSDT: 'cme', XAGUSDT: 'cme', CLUSDT: 'cme', USDJPYUSDT: 'fx', EURUSDUSDT: 'fx', GBPUSDUSDT: 'fx', SPYUSDT: 'us', QQQUSDT: 'us' };
 export const tick = (s) => s.replace(/USDT$/, ''); // 거래소 이름(XAU·XAG·CL)

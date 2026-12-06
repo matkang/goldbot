@@ -18,11 +18,11 @@ import * as sfx from './sfx.js';
 import * as act from './actions.js';
 import { COINS, short, tick, marketClosed, nextOpen, CLOSED_TXT, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES, LIMITS, MANUAL, tpPrice as tpAt, fixedSlPrice as slAt } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
-import { createOfficeView } from './officeview.js';
+import { createOfficeView, symSelect } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -772,7 +772,7 @@ function renderTrade() {
     root.dataset.built = '1';
     root.innerHTML = `
       <div id="balcard"></div>
-      <div class="coin-row" id="coins"></div>
+      <div class="sym-pick" id="coins"></div>
       <div class="px-head" id="pxhead"></div>
       <div class="chart-tools"><div class="ptabs tf" id="tfs"></div><div class="ind-row" id="inds"></div><div class="src dim" id="chartsrc"></div></div>
       <div class="chart-box ${ui.ind.rsi ? 'tall' : ''}" id="chartbox"><canvas id="chart"></canvas></div>
@@ -782,10 +782,9 @@ function renderTrade() {
       <div id="autocard"></div>
       <div id="others"></div>`;
     chart = createChart($('#chart'));
-    $('#coins').onclick = (e) => {
-      const b = e.target.closest('[data-sym]');
-      if (!b) return;
-      ui.sym = b.dataset.sym;
+    $('#coins').onchange = (e) => {
+      if (!e.target.matches('select')) return;
+      ui.sym = e.target.value;
       store.lsSet('sym', ui.sym);
       renderTrade();
     };
@@ -810,11 +809,15 @@ function renderTrade() {
   }
   renderTools();
   renderBal();
-  $('#coins').innerHTML = COINS.map((c) => {
-    const p = posOf(c);
-    const r = p ? livePnl(p).roe : 0;
-    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}">${short(c)}${p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : ''}</button>`;
-  }).join('');
+  { // 종목 고르기 상자 + 고른 종목 포지션 수익률 · 다른 종목 포지션은 목록 이름 뒤에
+    const sel = symSelect('coin-sel', ui.sym, (c) => { const p = posOf(c); return p ? ` • ${p.side === 'long' ? '롱' : '숏'}` : ''; });
+    const box = $('#coins');
+    if (box.dataset.h !== sel) { box.innerHTML = `${sel}<em class="croe" id="coin-roe"></em>`; box.dataset.h = sel; }
+    const p = posOf(ui.sym); const r = p ? livePnl(p).roe : 0; const em = $('#coin-roe');
+    em.hidden = !p;
+    if (!p) delete em.dataset.roe;
+    else { em.dataset.roe = ui.sym; em.className = `croe ${r >= 0 ? 'up' : 'down'}`; em.textContent = `${signed(r, 1)}%`; }
+  }
   renderPxHead();
   drawChart();
   renderPos();

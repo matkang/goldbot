@@ -4,17 +4,23 @@ import * as sfx from './sfx.js';
 import * as store from './store.js';
 import { createOffice, STAFF, TEAMS, portrait } from './office.js';
 import { meeting, newsTone, NEWS_W, NEWS_HRS } from './analysis.js';
-import { COINS, short, staffLines } from './strategy.js';
+import { COINS, SYM_GROUPS, short, staffLines } from './strategy.js';
 import { fmtPrice } from './chart.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const byId = Object.fromEntries(STAFF.map((s) => [s.id, s]));
 const TAGC = { LONG: 'long', SHORT: 'short', NEUTRAL: 'neu', HOLD: 'neu', RISKY: 'risky', SAFE: 'safe', APPROVE: 'ok', BULL: 'long', BEAR: 'short', OK: 'safe', WARN: 'risky' };
 
+// 종목 고르기 상자(펼치면 목록) — 종목이 많아서 버튼 대신. mark(sym) = 이름 뒤에 붙일 말(포지션 등)
+export function symSelect(cls, cur, mark = () => '') {
+  const opt = (c) => `<option value="${c}"${c === cur ? ' selected' : ''}>${short(c)}${mark(c)}</option>`;
+  return `<select class="sym-sel ${cls}" aria-label="종목 고르기">${SYM_GROUPS.map(([g, list]) => `<optgroup label="${g}">${list.map(opt).join('')}</optgroup>`).join('')}</select>`;
+}
+
 export function createOfficeView(root, { getSym, setSym, meetingData, history, onVerdict, newsFor = null }) {
   root.innerHTML = `
     <div class="ofc-top">
-      <div class="coin-row px-coins"></div>
+      <div class="sym-pick px-coins"></div>
       <div class="ofc-btns"><button type="button" class="pbtn ghost" id="guide-btn">📄 가이드</button><button type="button" class="pbtn go" id="meet-btn">🔍 회의 시작</button></div>
     </div>
     <div id="office-root"></div>
@@ -58,16 +64,18 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     root.querySelectorAll('.ptabs button').forEach((x) => x.classList.toggle('on', x === b));
     renderConsole();
   });
-  root.querySelector('.px-coins').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-sym]');
-    if (!b || running) return;
-    setSym(b.dataset.sym);
+  root.querySelector('.px-coins').addEventListener('change', (e) => {
+    if (!e.target.matches('select') || running) { renderCoins(true); return; }
+    setSym(e.target.value);
     render();
   });
   meetBtn.addEventListener('click', () => runMeeting());
 
-  function renderCoins() {
-    root.querySelector('.px-coins').innerHTML = COINS.map((c) => `<button type="button" class="pchip ${c === getSym() ? 'on' : ''}" data-sym="${c}">${short(c)}${posOf(c) ? '•' : ''}</button>`).join('');
+  function renderCoins(force = false) {
+    const box = root.querySelector('.px-coins');
+    const html = symSelect('ofc-sel', getSym(), (c) => (posOf(c) ? ' • 포지션' : ''));
+    if (force || box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; } // 같으면 그대로(펼친 목록이 닫히지 않게)
+    box.querySelector('select').disabled = !!running;
   }
 
   function renderConsole() {

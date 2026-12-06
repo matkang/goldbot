@@ -55,12 +55,12 @@ with sync_playwright() as pw:
     check('A3 가이드 10쪽(대표실 포함) 넘기기·닫힘', len(pages) == 10 and '대표실' in pages and pages[-1] == '시장 쉬는 시간' and not pg.is_visible('.gmodal'), ' / '.join(pages))
     pg.reload(); pg.wait_for_timeout(1500)
     check('A4 다시 열면 가이드 안 뜸', not pg.is_visible('.gmodal'))
-    coins = pg.eval_on_selector_all('.px-coins [data-sym]', 'els => els.map(e=>e.textContent.trim())')
-    check('A5 사무실 종목 8개(금·은·원유·환율·지수)', coins == ['금', '은', '원유', '달러/엔', '유로/달러', '파운드', 'S&P500', '나스닥100'], str(coins))
+    coins = pg.eval_on_selector_all('.px-coins option', 'els => els.map(e=>e.textContent.trim())')
+    check('A5 사무실 종목 고르기 상자에 8개(원자재·환율·미국 지수 묶음)', len(pg.query_selector_all('.px-coins optgroup')) == 3 and coins == ['금', '은', '원유', '달러/엔', '유로/달러', '파운드', 'S&P500', '나스닥100'], str(coins))
     check('A6 전광판 시세 표시', '금' in txt(pg, '.led-txt') and re.search(r'\d', txt(pg, '.led-txt')), txt(pg, '.led-txt'))
-    pg.click('.px-coins [data-sym=XAGUSDT]'); pg.wait_for_timeout(500)
+    pg.select_option('.px-coins select', 'XAGUSDT'); pg.wait_for_timeout(500)
     check('A7 종목 바꾸면 전광판도 바뀜', '은' in txt(pg, '.led-txt'), txt(pg, '.led-txt'))
-    pg.click('.px-coins [data-sym=XAUUSDT]'); pg.wait_for_timeout(300)
+    pg.select_option('.px-coins select', 'XAUUSDT'); pg.wait_for_timeout(300)
     check('A8 직원 13명 이름표', pg.locator('.tag').count() == 13)
     check('A9 판정 보드 회의 전 상태', '대기' in txt(pg, '#verdict'))
     pg.click('#meet-btn'); pg.wait_for_timeout(600)
@@ -87,7 +87,7 @@ with sync_playwright() as pw:
     # 판정대로 진입: 판정이 롱/숏일 때까지 다른 코인으로 회의
     got = None
     for c in ['XAUUSDT', 'XAGUSDT', 'CLUSDT']:
-        pg.click(f'.px-coins [data-sym={c}]'); pg.wait_for_timeout(300)
+        pg.select_option('.px-coins select', c); pg.wait_for_timeout(300)
         pg.click('#meet-btn'); wait_until(lambda: not pg.is_disabled('#meet-btn'), 40000, 300)
         if txt(pg, '.vb-side b') in ('LONG', 'SHORT'): got = c; break
     if got:
@@ -195,7 +195,7 @@ with sync_playwright() as pw:
     pg.click('[data-mode=trade]'); pg.wait_for_timeout(400)
     pg.evaluate("()=>{const r=document.querySelector('#levr'); r.value=20; r.dispatchEvent(new Event('input',{bubbles:true}))}"); pg.wait_for_timeout(300)
     pg.click('[data-act=order]'); pg.wait_for_timeout(300); confirm(pg); pg.wait_for_timeout(600)
-    pg.click('#coins [data-sym=XAGUSDT]'); pg.wait_for_timeout(600)
+    pg.select_option('#coins select', 'XAGUSDT'); pg.wait_for_timeout(600)
     pg.click('[data-act=order]'); pg.wait_for_timeout(300); confirm(pg); pg.wait_for_timeout(800)
     st = idb(pg, 'paper'); pb, pe = st['pos']['XAUUSDT'], st['pos']['XAGUSDT']
     m.price('XAUUSDT', round(pb['avg'] * 1.002, 1)); m.price('XAGUSDT', round(pe['avg'] * 0.999, 3)); pg.wait_for_timeout(1500)
@@ -204,7 +204,7 @@ with sync_playwright() as pw:
     bc = txt(pg, '#balcard').replace('\n', ' ')
     check('B31b 잔액 카드: 두 코인 합산 손익', f'+${exp_upl:,.2f}' in bc and f'{exp_pct:+.2f}%' in bc and '열린 포지션 2개' in bc, f'기대 +${exp_upl:.2f} {exp_pct:+.2f}% / {bc}')
     pg.click('[data-act=close][data-v="100"]'); pg.wait_for_timeout(300); confirm(pg); pg.wait_for_timeout(800)
-    pg.click('#coins [data-sym=XAUUSDT]'); pg.wait_for_timeout(500)
+    pg.select_option('#coins select', 'XAUUSDT'); pg.wait_for_timeout(500)
     pg.click('[data-mode=office]'); pg.wait_for_timeout(1000)
     check('B32 사무실 보유 포지션 칸', '금 롱 20배' in txt(pg, '#posbar') and '%' in txt(pg, '#posbar'), txt(pg, '#posbar').replace('\n', ' '))
     pg.reload(); pg.wait_for_timeout(2500)
