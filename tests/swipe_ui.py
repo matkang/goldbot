@@ -1,0 +1,43 @@
+# 옆으로 밀어 사무실 ↔ 트레이딩
+from playwright.sync_api import sync_playwright
+from mock import Mock, serve
+srv = serve(8140); m = Mock()
+R = []
+def check(n, ok, d=''): R.append(ok); print(('✓' if ok else '✗ FAIL'), n, '' if ok else d)
+def swipe(cdp, x0, y0, x1, y1, steps=8):
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x0, 'y': y0}]})
+    for i in range(1, steps + 1):
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x0 + (x1 - x0) * i / steps, 'y': y0 + (y1 - y0) * i / steps}]})
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+with sync_playwright() as pw:
+    b = pw.chromium.launch(executable_path=__import__('mock').CHROME_PATH, args=['--no-sandbox'])
+    ctx = b.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', is_mobile=True, has_touch=True)
+    ctx.add_init_script("localStorage.setItem('gd.guideSeen','1');localStorage.setItem('gd.welcomed','true');localStorage.setItem('gd.testNoAlert','1');localStorage.setItem('gd.ibClosed','true')")
+    m.attach(ctx); pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto('http://127.0.0.1:8140/#office'); pg.wait_for_timeout(2500)
+    cdp = ctx.new_cdp_session(pg)
+    mode = lambda: pg.evaluate("document.querySelector('.mode-btn.on').dataset.mode")
+    swipe(cdp, 300, 300, 80, 310); pg.wait_for_timeout(700)
+    check('S1 사무실에서 왼쪽으로 밀면 트레이딩', mode() == 'trade', mode())
+    tr = pg.evaluate("document.getElementById('panel-trade').style.transform")
+    check('S2 넘긴 뒤 화면 위치 원래대로', tr == '', tr)
+    swipe(cdp, 300, 200, 60, 205); pg.wait_for_timeout(700)
+    check('S3 트레이딩(맨 끝)에서 더 왼쪽으로 밀면 그대로', mode() == 'trade', mode())
+    box = pg.evaluate("(() => { const r = document.querySelector('.chart-box').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    pg.evaluate("window.scrollTo(0, 0)")
+    box = pg.evaluate("(() => { const e = document.querySelector('.chart-box'); e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    pg.wait_for_timeout(300)
+    swipe(cdp, box[0] - 100, box[1], box[0] + 120, box[1]); pg.wait_for_timeout(700)
+    check('S4 차트 위에서 밀면 화면은 안 넘어감(차트 이동용)', mode() == 'trade', mode())
+    pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(300)
+    swipe(cdp, 200, 600, 215, 250); pg.wait_for_timeout(700)
+    check('S5 위아래로 밀면 화면 안 넘어감', mode() == 'trade', mode())
+    pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(300)
+    swipe(cdp, 60, 220, 120, 222); pg.wait_for_timeout(700)
+    check('S6 조금만 밀면 제자리', mode() == 'trade', mode())
+    swipe(cdp, 60, 220, 330, 225); pg.wait_for_timeout(700)
+    check('S7 트레이딩에서 오른쪽으로 밀면 사무실', mode() == 'office', mode())
+    check('S8 오류 없음', not errs, str(errs[:2]))
+    b.close()
+srv.shutdown()
+print(f'총 {len(R)}개 중 통과 {sum(R)}개')

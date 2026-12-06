@@ -1,0 +1,48 @@
+# 버전별 백업: main에 올라가면 js/app.js의 VERSION으로 태그(vX.Y.Z)와 릴리스를 만들어 둠
+# - 태그·릴리스는 지워지지 않는 그 버전의 전체 코드(앱·테스트) 묶음 — 릴리스 화면에서 zip으로 받을 수 있음
+# - 같은 버전 태그가 이미 있으면 건너뜀(같은 버전으로 여러 번 올려도 처음 것만 남음)
+name: 버전 백업(태그·릴리스)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '따로 백업할 태그(예: v1.0.0) — 비우면 지금 버전'
+        required: false
+      sha:
+        description: '그 태그를 붙일 커밋(40자) — 비우면 main 맨 위'
+        required: false
+permissions:
+  contents: write
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 태그·릴리스 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -e
+          make() {
+            T="$1"; SHA="$2"; NOTE="$3"
+            if git rev-parse -q --verify "refs/tags/$T" >/dev/null; then echo "$T 이미 있음 — 건너뜀"; return 0; fi
+            git tag "$T" "$SHA"
+            git push origin "refs/tags/$T"
+            gh release create "$T" --verify-tag --title "Gold Desk $T" --notes "$NOTE"
+            echo "$T 백업함 → $SHA"
+          }
+          NOTE="Gold Desk 이 버전의 전체 코드 백업이에요. 아래 Source code(zip)로 받을 수 있고, jsDelivr로도 열려요: https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@TAG/"
+          if [ -n "$IN_TAG" ]; then
+            make "$IN_TAG" "${IN_SHA:-$GITHUB_SHA}" "${NOTE/TAG/$IN_TAG}"
+          else
+            # 맨 앞에서 시작하는 첫 줄만(app.js 안에 같은 글자를 찾는 코드가 또 있음)
+            V=$(grep -m1 -oP "^const VERSION = '\K[^']+" js/app.js)
+            if ! printf '%s' "$V" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "버전 번호를 못 읽음: $V"; exit 1; fi
+            make "v$V" "$GITHUB_SHA" "${NOTE/TAG/v$V}"
+          fi
