@@ -38,10 +38,10 @@ for width in [int(x) for x in sys.argv[1:]] or [360, 390]:
         pg.click('[data-mode=office]'); pg.wait_for_timeout(800)
         tg = pg.evaluate("() => [...document.querySelectorAll('.office-wrap .ov.tag, .office-wrap .ov.zone')].map(e => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.left, r.right, r.top, r.bottom, e.className]; })")
         plate = [t for t in tg if 'plate' in t[5]]
-        check(f'{width}px 대표실 고양이 = 금색 CEO 명패 · ◆ 대표실 ◆ 칸', len(plate) == 1 and plate[0][0] == 'CEO' and any(t[0] == '◆ 대표실 ◆' for t in tg) and not any('Boss' in t[0] for t in tg), str(plate))
+        check(f'{width}px 대표실 고양이 = 금색 CEO 명패 · 대표실 칸', len(plate) == 1 and plate[0][0] == 'CEO' and any(t[0] == '대표실' for t in tg) and not any('Boss' in t[0] for t in tg), str(plate))
         # 이름표끼리 + 새로 넣은 CEO 명패·대표실 칸은 아무것과도(다른 칸 이름이 이름표 바로 밑에 붙는 건 예전부터 그대로)
         hit = lambda a, c: a[1] < c[2] - 0.5 and c[1] < a[2] - 0.5 and a[3] < c[4] - 0.5 and c[3] < a[4] - 0.5
-        new = lambda t: 'plate' in t[5] or t[0] == '◆ 대표실 ◆'
+        new = lambda t: 'plate' in t[5] or t[0] == '대표실'
         ov = [(a[0], c[0]) for i, a in enumerate(tg) for c in tg[i + 1:] if hit(a, c) and (new(a) or new(c) or ('tag' in a[5] and 'tag' in c[5]))]
         check(f'{width}px 사무실 이름표끼리·CEO 명패·대표실 칸 안 겹침', not ov, str(ov[:3]))
         check(f'{width}px 오류 없음', not errs, str(errs[:2]))

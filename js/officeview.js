@@ -21,13 +21,13 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     <section class="vboard" id="verdict"></section>
     <section class="posbar" id="posbar" hidden></section>
     <section class="pcard console">
-      <div class="pc-h"><b>◆ 회의 콘솔 ◆</b>
+      <div class="pc-h"><b>회의 콘솔</b>
         <span class="ptabs"><button type="button" class="on" data-f="all">전체</button><button type="button" data-f="talk">발언</button><button type="button" data-f="log">기록</button></span></div>
       <div class="meet-bar"><span id="meet-title">회의 전</span><i><b id="meet-prog"></b></i></div>
       <div class="con-list" id="con"></div>
     </section>
     <section class="pcard results">
-      <div class="pc-h"><b>◆ 내 거래 결과 ◆</b><span class="pill" id="res-n"></span></div>
+      <div class="pc-h"><b>내 거래 결과</b><span class="pill" id="res-n"></span></div>
       <div class="ptabs srctabs" id="srctabs" hidden><button type="button" class="on" data-rs="all">전체</button><button type="button" data-rs="rule">규칙</button><button type="button" data-rs="office">회의</button><button type="button" data-rs="manual">수동</button></div>
       <div class="stat3" id="stats"></div>
       <div class="winbar" id="winbar"></div>
@@ -318,7 +318,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
     if (!ps.length) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     // 숫자 길이가 바뀌어도 줄이 바뀌지 않게: 칸 너비 고정 · 줄바꿈 없음 · 단위는 머리글로
-    el.innerHTML = `<div class="pb-h">◆ 보유 포지션 ${S.mode === 'paper' ? '(모의)' : '(실전)'} ◆<span>손익 단위 USDT</span></div>` + ps.map((p) => {
+    el.innerHTML = `<div class="pb-h">보유 포지션 ${S.mode === 'paper' ? '(모의)' : '(실전)'}<span>손익 단위 USDT</span></div>` + ps.map((p) => {
       const lp = livePnl(p);
       return `<button type="button" class="pb-row" data-sym="${p.symbol}"><span class="pb-s ${p.side}">${short(p.symbol)} ${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</span>
         <b class="${lp.roe >= 0 ? 'up' : 'down'}">${lp.roe >= 0 ? '+' : ''}${lp.roe.toFixed(2)}%</b>
