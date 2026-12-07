@@ -67,7 +67,7 @@ export function createOfficeView(root, { getSym, setSym, meetingData, history, o
   meetBtn.addEventListener('click', () => runMeeting());
 
   function renderCoins() {
-    root.querySelector('.px-coins').innerHTML = COINS.map((c) => `<button type="button" class="pchip ${c === getSym() ? 'on' : ''}" data-sym="${c}"${S.na && S.na[c] ? ' disabled title="바이비트에 아직 없어요"' : ''}>${short(c)}${posOf(c) ? '•' : ''}${!(S.na && S.na[c]) && marketClosed(Date.now(), 0, c) ? '<i class="moon">🌙</i><em class="rest">쉬는중</em>' : ''}</button>`).join('');
+    root.querySelector('.px-coins').innerHTML = COINS.map((c) => `<button type="button" class="pchip ${c === getSym() ? 'on' : ''}" data-sym="${c}"${S.na && S.na[c] ? ' disabled title="바이비트에 아직 없어요"' : ''}>${short(c)}${posOf(c) ? '•' : ''}${!(S.na && S.na[c]) && marketClosed(Date.now(), 0, c) ? '<em class="rest"><i class="moon">🌙</i> 쉬는중</em>' : ''}</button>`).join('');
   }
 
   function renderConsole() {

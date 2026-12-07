@@ -29,7 +29,7 @@ with sync_playwright() as pw:
     rest = pg.eval_on_selector_all('#coins .chip', "els => els.map(e => e.textContent.includes('🌙') && e.textContent.includes('쉬는중'))")
     check('R1 주말엔 매매 화면 종목 8개 모두 🌙 쉬는중', len(rest) == 8 and all(rest))
     pg.click('.mode-btn[data-mode="office"]'); pg.wait_for_timeout(800)
-    check('R2 사무실 종목 버튼에도 🌙 쉬는중', pg.eval_on_selector_all('.px-coins .pchip', "els => els.filter(e => e.textContent.includes('🌙쉬는중')).length") == 8)
+    check('R2 사무실 종목 버튼에도 🌙 쉬는중', pg.eval_on_selector_all('.px-coins .pchip', "els => els.filter(e => e.textContent.includes('🌙 쉬는중')).length") == 8)
     pg.evaluate("location.hash = '#cloud'"); pg.wait_for_timeout(1000)
     check('R3 서버 화면 = 이메일 로그인·가입(구글 없음)', pg.is_visible('[data-act="clsignup"]') and pg.is_visible('[data-act="cllogin"]') and not pg.query_selector('[data-act="clgoogle"]'))
     pg.check('#cl-agree') if pg.query_selector('#cl-agree') and not pg.is_checked('#cl-agree') else None

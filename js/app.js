@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -301,7 +301,7 @@ function renderCoinChips() {
     const r = p ? livePnl(p).roe : 0;
     const na = S.na && S.na[c];
     const rest = !na && restNow(c);
-    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}${rest ? ' rest' : ''}" data-sym="${c}"${na ? ' disabled title="바이비트에 아직 없어요"' : rest ? ' title="시장 쉬는 시간"' : ''}>${rest ? `<span>${short(c)}<i class="moon">🌙</i></span>` : short(c)}${na ? '<em class="croe">준비 중</em>' : p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : rest ? '<em class="croe rest">쉬는중</em>' : ''}</button>`;
+    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}${rest ? ' rest' : ''}" data-sym="${c}"${na ? ' disabled title="바이비트에 아직 없어요"' : rest ? ' title="시장 쉬는 시간"' : ''}>${short(c)}${na ? '<em class="croe">준비 중</em>' : p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : rest ? '<em class="croe rest"><i class="moon">🌙</i> 쉬는중</em>' : ''}</button>`;
   }).join('');
 }
 setInterval(() => { if ($('#coins')) renderCoinChips(); }, 60e3); // 쉬는 시간이 시작·끝나면 1분 안에 바뀜
