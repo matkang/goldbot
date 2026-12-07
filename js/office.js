@@ -124,7 +124,7 @@ export function portrait(canvas, id) {
   canvas.width = 16;
   canvas.height = 14;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#14142a';
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, 16, 14);
   if (!s) return;
   if (s.cat) drawCat(ctx, 1, 1, {}); else drawPerson(ctx, s, 2, 2, {});
@@ -170,9 +170,9 @@ export function createOffice(root) {
   }
 
   function drawRoom() {
-    px(0, 0, W, 44, '#3a3350');
-    for (let x = 0; x < W; x += 12) px(x, 0, 1, 44, '#342e49');
-    px(0, 40, W, 4, '#2a2540');
+    px(0, 0, W, 44, '#0c0c0c'); // 위쪽 벽(1.3.9~ 검은색)
+    for (let x = 0; x < W; x += 12) px(x, 0, 1, 44, '#161616');
+    px(0, 40, W, 4, '#1e1e1e');
     const sc = skyColors();
     px(5, 5, 44, 30, '#5a4630');
     px(7, 7, 40, 26, weather === 'storm' ? '#3b4561' : sc.sky);
@@ -206,9 +206,9 @@ export function createOffice(root) {
     px(106, 5, 90, 16, '#111'); px(107, 6, 88, 14, '#080808');
     px(106, 23, 90, 13, '#111'); px(107, 24, 88, 11, '#0d1218');
     for (let y = 44; y < H; y += 6) {
-      px(0, y, W, 6, (y / 6) % 2 ? '#a7794b' : '#9d7045');
-      px(0, y + 5, W, 1, '#7d5634');
-      for (let x = ((y * 7) % 31); x < W; x += 31) px(x, y, 1, 5, '#7d5634');
+      px(0, y, W, 6, (y / 6) % 2 ? '#070707' : '#000000'); // 바닥(1.3.9~ 검은색)
+      px(0, y + 5, W, 1, '#141414');
+      for (let x = ((y * 7) % 31); x < W; x += 31) px(x, y, 1, 5, '#141414');
     }
     px(2, R1 - 18, 196, 54, 'rgba(60,90,160,.22)');
     px(2, R2 - 18, 96, 54, 'rgba(200,120,40,.2)');
