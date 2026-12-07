@@ -30,7 +30,7 @@
   - 서버 코드 = `server/*.ts`(바이트데스크 서버 복사 후: 저장소 goldbot · 함수 /gd/ · 실전 허용 8종목 `live.ts ALLOWED` · 공포·탐욕 안 씀 · 뉴스 검색어 `core.ts NEWS_Q` · 키 암호 salt `golddesk-live-key-v1`).
   - 배포된 함수는 한 줄짜리: `import 'https://cdn.jsdelivr.net/gh/matkang/goldbot@<커밋>/server/index.ts'` — 서버 코드를 바꾸면 push 후 그 커밋으로 `deploy_edge_function`(name `gd`, verify_jwt false, 파일 index.ts 하나).
   - 앱 코드는 `server.json` 커밋을 따라감(바이트데스크와 같은 방식) → 앱 배포 때 server.json도 올릴 것.
-  - Google 로그인(1.3.2~): `cloud.checkGoogle`이 `/auth/v1/settings`의 `external.google`을 보고 켜져 있을 때만 버튼(`googleReady`, 기기에 `gOn` 기억). 켜는 건 형이 대시보드에서(Google Cloud OAuth 클라이언트 → Supabase Providers Google · URL 설정 `https://matkang.github.io/goldbot/`).
+  - Google 로그인(1.3.2~): `cloud.checkGoogle`이 `/auth/v1/settings`의 `external.google`을 보고 켜져 있을 때만 버튼(`googleReady`, 기기에 `gOn` 기억) · 이메일로 로그인된 화면엔 "Google 로그인으로 바꾸기"(1.3.3~, 같은 Gmail이면 같은 계정으로 이어짐). 켜는 건 형이 대시보드에서(Google Cloud OAuth 클라이언트 → Supabase Providers Google · URL 설정 `https://matkang.github.io/goldbot/`).
   - 로그인 = **이메일+비밀번호**(Google 없음): `/gd/signup`이 확인된 계정으로 바로 만들어 줌(`cloud.signup`) · 자리 20명(`app_secret.max_users`) · 맨 처음 계정 = 관리자.
   - 크론: `golddesk-tick`(1분) · `golddesk-watch-live`(15초) · `golddesk-watch`(5분, 서버 멈춤 텔레그램) · `golddesk-backup`(매일 03:07 KST).
   - 텔레그램: 바이트데스크와 **다른 봇**을 쓰라고 화면에 안내(같은 봇이면 명령이 섞임).

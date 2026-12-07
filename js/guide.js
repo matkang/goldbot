@@ -176,6 +176,7 @@ const SECTIONS = {
     ])}</section>`,
 
   new: () => `${hero('🆕', '바뀐 점', '최근 업데이트에서 달라진 것들이에요.')}
+    ${card('v1.3.3 — 로그인된 채로 Google로 바꾸기', `<ul class="gd-list"><li>이메일로 로그인돼 있어도 ☁ 24시간 서버 화면에 <b>Google 로그인으로 바꾸기</b>가 보여요. 같은 Gmail이면 계정·기록이 그대로예요.</li></ul>`)}
     ${card('v1.3.2 — Google 로그인', `<ul class="gd-list"><li>서버에서 Google 로그인을 켜면 로그인 화면에 <b>Google로 로그인</b> 버튼이 저절로 생겨요. 이메일 계정과 같은 Gmail이면 같은 계정으로 이어져요.</li></ul>`)}
     ${card('v1.3.1 — 🌙 쉬는중 한 줄로', `<ul class="gd-list"><li>쉬는 종목은 이름 아래에 <b>🌙 쉬는중</b>이 붙어서 보여요.</li></ul>`)}
     ${card('v1.3.0 — 24시간 서버 · 🌙 쉬는중', `<ul class="gd-list">

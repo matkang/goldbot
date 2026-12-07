@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.2';
+const VERSION = '1.3.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1909,6 +1909,7 @@ const RENDER = {
         <ul class="dim tight"><li>모의 투자: 주문·익절·손절·청산·오토 모드를 서버가 처리해요(1분마다 확인 — 익절·손절은 최대 1분 늦게 잡힐 수 있어요).</li>
         <li>이 기기는 4초마다 서버 결과를 받아 보여줘요. 주문·설정·오토 켜기/끄기는 서버로 보내요.</li>
         <li>실전: 설정 → 실전 바이비트 연결에서 키를 <b>서버에 맡기면</b> 서버가 24시간, 안 맡기면 앱이 켜져 있는 이 기기가 실전 오토를 돌려요.</li></ul>
+        ${cloud.googleReady() && !cloud.viaGoogle() ? `<button type="button" class="btn gbtn" data-act="clgoogle">${G_LOGO}<span>Google 로그인으로 바꾸기</span></button><p class="dim small">이 이메일과 같은 Gmail로 로그인하면 지금 계정·기록 그대로 이어져요(다른 구글 계정이면 새 계정이 돼요).</p>` : ''}
         <button type="button" class="btn danger" data-act="cllogout">로그아웃</button></section>${tgCard()}
         <section class="card"><div class="card-h"><b>계정 삭제</b></div>
         <p class="dim small">서버에 있는 내 모의 계좌·거래 기록·텔레그램 설정·맡긴 실전 키를 모두 지우고 계정을 없애요. 되돌릴 수 없어요. 바이비트 계정과 거기 열린 포지션은 그대로예요.</p>
@@ -2634,7 +2635,7 @@ async function boot() {
   // Google에서 돌아왔으면 로그인 마무리(주소의 code → 로그인). 데이터 올리기·받기는 아래 서버 연결에서
   let gReturn = null;
   try { gReturn = await cloud.googleReturn(); } catch (e) { gReturn = { err: e.message }; }
-  cloud.checkGoogle().then((ch) => { if (ch && location.hash === '#cloud' && !cloud.enabled()) RENDER.cloud(); }); // Google 로그인이 켜졌으면 버튼 보이기
+  cloud.checkGoogle().then((ch) => { if (ch && location.hash === '#cloud') RENDER.cloud(); }); // Google 로그인이 켜졌으면 버튼 보이기
   if (/^#(office|trade)?$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   await loadSaved();
   await paper.load(lastPrice, (sym, why) => {
