@@ -612,8 +612,8 @@ details.card[open] > summary { margin-bottom: 8px; }
 .pm-btns .pm-close { background: #241c10; color: #f3ecd8; }
 @media (max-width: 380px) { .pm-2 .pm-box { padding: 10px 9px; } .pm-2 .pm-h { font-size: 13.5px; } .pm-2 .pm-st { padding: 1px 4px; } .pm-card { padding: 16px 10px 14px; } }
 
-/* 종목 버튼 9개 — 작게, 5칸씩 두 줄로 다 보이게(1.2.3~) */
-.coin-row, .ofc-top .px-coins { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+/* 종목 버튼 8개 — 작게, 4칸씩 두 줄로 다 보이게(1.2.3~) */
+.coin-row, .ofc-top .px-coins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .coin-row .chip, .ofc-top .px-coins .pchip { height: auto; min-height: 34px; padding: 5px 1px; font-size: 11.5px; line-height: 1.25; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .coin-row .chip { flex-direction: column; min-height: 40px; }
 .coin-row .croe { font-size: 10px; }

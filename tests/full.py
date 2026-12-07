@@ -56,7 +56,7 @@ with sync_playwright() as pw:
     pg.reload(); pg.wait_for_timeout(1500)
     check('A4 다시 열면 가이드 안 뜸', not pg.is_visible('.gmodal'))
     coins = pg.eval_on_selector_all('.px-coins [data-sym]', 'els => els.map(e=>e.textContent.trim())')
-    check('A5 사무실 종목 9개 다 보임(한 줄 5칸)', coins == ['금', '은', '원유', '달러/엔', '유로/달러', '파운드', '원/달러', 'S&P500', '나스닥100'], str(coins))
+    check('A5 사무실 종목 8개 다 보임(한 줄 4칸)', coins == ['금', '은', '원유', '달러/엔', '유로/달러', '파운드', 'S&P500', '나스닥100'], str(coins))
     check('A6 전광판 시세 표시', '금' in txt(pg, '.led-txt') and re.search(r'\d', txt(pg, '.led-txt')), txt(pg, '.led-txt'))
     pg.click('.px-coins [data-sym=XAGUSDT]'); pg.wait_for_timeout(500)
     check('A7 종목 바꾸면 전광판도 바뀜', '은' in txt(pg, '.led-txt'), txt(pg, '.led-txt'))
@@ -243,7 +243,7 @@ with sync_playwright() as pw:
     # ── C. 오토 모드(모의) ────────────────────────────────────
     m = Mock(); ctx, pg, errs = new_page(b, m)
     pg.goto(URL + '#auto'); pg.wait_for_timeout(2500)
-    check('C1 종목 9개 중 금·은·원유 3개가 기본으로 켜짐', len(pg.query_selector_all('#symchips .chip')) == 9 and len(pg.query_selector_all('#symchips .chip.on')) == 3 and '최대 9개' in txt(pg, '#auto-body'))
+    check('C1 종목 8개 중 금·은·원유 3개가 기본으로 켜짐', len(pg.query_selector_all('#symchips .chip')) == 8 and len(pg.query_selector_all('#symchips .chip.on')) == 3 and '최대 8개' in txt(pg, '#auto-body'))
     check('C1b 익절 바로 밑에 손절 칸', pg.evaluate("(()=>{const f=[...document.querySelectorAll('#auto-body .field input')].map(i=>i.id);return f.indexOf('f-slpct')===f.indexOf('f-tp')+1})()"))
     check('C1c 15분 흐름 따라가기 기본 켜짐', pg.is_checked('#f-btcalign'))
     pg.uncheck('#f-btcalign')  # 가짜 시세는 15분 흐름이 일정하지 않아 이 시험에선 끔

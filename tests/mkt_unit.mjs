@@ -37,7 +37,7 @@ check('F3 환율: 일 17:20(뉴욕) = 열림(금속보다 1시간 일찍)', mc(T
 check('F4 지수: 화 10:00(뉴욕) = 열림', mc(T('2026-12-08T15:00:00Z'), 15, 'SPYUSDT') === null);
 check('F5 지수: 화 09:40(열린 지 10분) = 닫힘 · 화 20:00 = 닫힘', mc(T('2026-12-08T14:40:00Z'), 15, 'QQQUSDT') === 'night' && mc(T('2026-12-09T01:00:00Z'), 15, 'QQQUSDT') === 'night');
 check('F6 지수: 토요일 = 주말 · 다음 열림 = 월 09:45(뉴욕)', mc(T('2026-12-05T15:00:00Z'), 15, 'SPYUSDT') === 'weekend' && new Date(nextOpen(T('2026-12-05T15:00:00Z'), 15, 'SPYUSDT')).toISOString() === '2026-12-07T14:45:00.000Z');
-check('F7 종목 9개(원/달러 포함) · 바이트데스크 코인과 안 겹침', strategy.COINS.length === 9 && strategy.short('USDKRWUSDT') === '원/달러' && mc(T('2026-12-08T22:30:00Z'), 15, 'USDKRWUSDT') === null && !strategy.COINS.some((c) => ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT'].includes(c)) && strategy.short('QQQUSDT') === '나스닥100');
+check('F7 종목 8개 · 바이트데스크 코인과 안 겹침', strategy.COINS.length === 8 && !strategy.COINS.some((c) => ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT'].includes(c)) && strategy.short('QQQUSDT') === '나스닥100');
 check('M17 종목·이름', strategy.COINS.slice(0, 3).join() === 'XAUUSDT,XAGUSDT,CLUSDT' && strategy.DEFAULTS.auto.symbols.join() === 'XAUUSDT,XAGUSDT,CLUSDT' && strategy.short('XAUUSDT') === '금' && strategy.short('CLUSDT') === '원유' && strategy.tick('XAGUSDT') === 'XAG');
 
 // ── 2. 오토: 쉬는 시간엔 새 진입 안 함(지금 시각을 쉬는 시간으로 만들려고 Date.now를 바꿈) ──

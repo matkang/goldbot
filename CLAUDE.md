@@ -17,7 +17,8 @@
 | `.github/workflows/version-backup.yml` | `main`에 올라갈 때마다 `v<VERSION>` 태그·Release |
 
 ## 바이트데스크와 다른 점
-- 종목(`strategy.COINS`, 9개, 바이비트 USDT 무기한): 금 `XAUUSDT` · 은 `XAGUSDT` · 원유 `CLUSDT`(WTI) · 달러/엔 `USDJPYUSDT` · 유로/달러 `EURUSDUSDT` · 파운드(파운드/달러) `GBPUSDUSDT` · 원/달러 `USDKRWUSDT`(바이비트 공식 발표는 못 찾음 — 없으면 '준비 중') · S&P500 `SPYUSDT`(ETF) · 나스닥100 `QQQUSDT`(ETF). 오토 기본은 금·은·원유 3개(`auto.symbols`), `maxSymbols` 9. 화면 이름 `short()`(`NAMES`), 거래소 이름 `tick()`. 종목 고르기는 작은 버튼 전부(한 줄 5칸 × 2줄, 1.2.3~ — 형이 펼치는 목록은 싫다고 함). 바이비트에 없는 종목(시세 10001 오류)은 `S.na[sym]` → 버튼 흐리게 '준비 중'.
+- 종목(`strategy.COINS`, 8개, 바이비트 USDT 무기한): 금 `XAUUSDT` · 은 `XAGUSDT` · 원유 `CLUSDT`(WTI) · 달러/엔 `USDJPYUSDT` · 유로/달러 `EURUSDUSDT` · 파운드(파운드/달러) `GBPUSDUSDT` · S&P500 `SPYUSDT`(ETF) · 나스닥100 `QQQUSDT`(ETF). 오토 기본은 금·은·원유 3개(`auto.symbols`), `maxSymbols` 8. 화면 이름 `short()`(`NAMES`), 거래소 이름 `tick()`. 종목 고르기는 작은 버튼 전부(한 줄 4칸 × 2줄, 1.2.3~ — 형이 펼치는 목록은 싫다고 함). 바이비트에 없는 종목(시세 10001 오류)은 `S.na[sym]` → 버튼 흐리게 '준비 중'.
+  - 바이비트 FX 무기한은 공식 발표가 3개(EUR/USD·GBP/USD·USD/JPY)뿐 — 원/달러는 확인 안 돼서 1.2.4에서 뺌. 새 종목은 바이비트 공식 발표로 확인된 것만 넣을 것.
   - **바이트데스크와 절대 겹치면 안 됨**(형 지시): 코인 종목은 넣지 말 것. 바이비트 `SPXUSDT`는 S&P500이 아니라 밈코인(SPX6900)이니 쓰지 말 것.
 - **시장 쉬는 시간**(`strategy.marketClosed(t, pad=15, sym)`, 종목별 `KIND`): `cme`(금·은·원유) = 매일 17~18시(뉴욕) + 금 17시 ~ 일 18시 · `fx`(환율) = 금 17시 ~ 일 17시(주말만) · `us`(SPY·QQQ) = 평일 9:30~16:00만 열림(`night`), 미국 공휴일은 안 셈. 앞뒤 15분 여유. sym 없으면 cme. 뉴욕 서머타임은 직접 계산(3월 둘째 일 ~ 11월 첫째 일). 바이비트는 24시간 열리지만 기준 가격이 멈춰 가격이 거의 안 움직이다가 열릴 때 튐.
   - 오토(`engine.mktClosed`): 새 진입(`step`)·추가 매수(`followAdd`)만 쉼, 열린 포지션 관리·물타기·익절/손절은 계속. 기록은 쉬는 시간마다 한 번. 설정 `auto.mktHours`(기본 켬).
