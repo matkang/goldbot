@@ -612,15 +612,13 @@ details.card[open] > summary { margin-bottom: 8px; }
 .pm-btns .pm-close { background: #241c10; color: #f3ecd8; }
 @media (max-width: 380px) { .pm-2 .pm-box { padding: 10px 9px; } .pm-2 .pm-h { font-size: 13.5px; } .pm-2 .pm-st { padding: 1px 4px; } .pm-card { padding: 16px 10px 14px; } }
 
-/* 종목 고르기 상자(펼치는 목록, 1.2.1~) — 픽셀 모양 */
-.sym-pick { position: relative; display: flex; align-items: center; gap: 8px; margin: 10px 0; }
-.sym-pick::after { content: '▼'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #f5c842; font-size: 12px; }
-.sym-pick:has(.croe:not([hidden]))::after { right: 92px; }
-.sym-sel { flex: 1; min-width: 0; appearance: none; -webkit-appearance: none; height: 50px; padding: 0 40px 0 14px; border-radius: 0 !important; border: 2px solid #120d06; box-shadow: 3px 3px 0 #120d06, inset 0 0 0 2px #4a3c22; background: #2c2214; color: #f2ecdc; font: 700 19px/1 Galmuri11, sans-serif; }
-.sym-sel:focus { outline: 2px solid #f5c842; outline-offset: 1px; }
-.sym-sel:disabled { opacity: .6; }
-.sym-pick .croe { flex: none; min-width: 74px; text-align: center; padding: 8px 8px; border: 2px solid #120d06; background: #1c160c; font: 700 15px/1 Galmuri11, sans-serif; }
-.ofc-top .px-coins { display: flex; }
+/* 종목 버튼 9개 — 작게, 5칸씩 두 줄로 다 보이게(1.2.3~) */
+.coin-row, .ofc-top .px-coins { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.coin-row .chip, .ofc-top .px-coins .pchip { height: auto; min-height: 34px; padding: 5px 1px; font-size: 11.5px; line-height: 1.25; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.coin-row .chip { flex-direction: column; min-height: 40px; }
+.coin-row .croe { font-size: 10px; }
+.coin-row .pdot { width: 5px; height: 5px; }
+.coin-row .chip:disabled, .px-coins .pchip:disabled { opacity: .4; }
 /* 오토 모드 설정 맨 아래 '추가 기능'(1.2.0~) */
 .auto-more-h { margin: 24px 2px 6px; font-size: 18px; color: #f5c842; text-shadow: 2px 2px 0 #000; }
 .auto-more-h small { display: block; font-size: 12px; text-shadow: none; margin-top: 2px; }

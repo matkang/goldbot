@@ -3,12 +3,10 @@ import { rsi, bb, ema, atr } from './ind.js';
 
 // 바이비트 USDT 무기한 — 원자재(금·은·원유) · 환율(FX) · 미국 지수(ETF: S&P500=SPY, 나스닥100=QQQ)
 //   바이트데스크(코인)와 겹치는 종목은 하나도 없음
-export const COINS = ['XAUUSDT', 'XAGUSDT', 'CLUSDT', 'USDJPYUSDT', 'EURUSDUSDT', 'GBPUSDUSDT', 'SPYUSDT', 'QQQUSDT'];
-export const NAMES = { XAUUSDT: '금', XAGUSDT: '은', CLUSDT: '원유', USDJPYUSDT: '달러/엔', EURUSDUSDT: '유로/달러', GBPUSDUSDT: '파운드', SPYUSDT: 'S&P500', QQQUSDT: '나스닥100' };
-// 종목 고르기 상자의 묶음
-export const SYM_GROUPS = [['원자재', ['XAUUSDT', 'XAGUSDT', 'CLUSDT']], ['환율', ['USDJPYUSDT', 'EURUSDUSDT', 'GBPUSDUSDT']], ['미국 지수', ['SPYUSDT', 'QQQUSDT']]];
+export const COINS = ['XAUUSDT', 'XAGUSDT', 'CLUSDT', 'USDJPYUSDT', 'EURUSDUSDT', 'GBPUSDUSDT', 'USDKRWUSDT', 'SPYUSDT', 'QQQUSDT'];
+export const NAMES = { XAUUSDT: '금', XAGUSDT: '은', CLUSDT: '원유', USDJPYUSDT: '달러/엔', EURUSDUSDT: '유로/달러', GBPUSDUSDT: '파운드', USDKRWUSDT: '원/달러', SPYUSDT: 'S&P500', QQQUSDT: '나스닥100' };
 // 종목마다 기준 시장: cme = 미국 선물(금·은·원유) · fx = 외환 · us = 미국 증시(ETF)
-export const KIND = { XAUUSDT: 'cme', XAGUSDT: 'cme', CLUSDT: 'cme', USDJPYUSDT: 'fx', EURUSDUSDT: 'fx', GBPUSDUSDT: 'fx', SPYUSDT: 'us', QQQUSDT: 'us' };
+export const KIND = { XAUUSDT: 'cme', XAGUSDT: 'cme', CLUSDT: 'cme', USDJPYUSDT: 'fx', EURUSDUSDT: 'fx', GBPUSDUSDT: 'fx', USDKRWUSDT: 'fx', SPYUSDT: 'us', QQQUSDT: 'us' };
 export const tick = (s) => s.replace(/USDT$/, ''); // 거래소 이름(XAU·XAG·CL)
 export const short = (s) => NAMES[s] || tick(s); // 화면·기록에 쓰는 이름(금·은·원유)
 
@@ -62,7 +60,7 @@ export const DEFAULTS = Object.freeze({
     source: 'rule',  // 'rule' = RSI+밴드 진입 규칙, 'office' = 사무실 회의 판정
     follow: 'paper', // 회의 판정이 롱/숏이면 바로 자동 진입: 'off' | 'paper'(모의만) | 'all'(모의+실전)
     symbols: ['XAUUSDT', 'XAGUSDT', 'CLUSDT'],
-    maxSymbols: 8,   // 고를 수 있는 종목 수(처음 켜진 건 금·은·원유 3개)
+    maxSymbols: 9,   // 고를 수 있는 종목 수(처음 켜진 건 금·은·원유 3개)
     lev: 20,          // 배율
     firstPct: 10,     // 1차 진입 증거금 = 사용 가능 잔고의 %
     tpPct: 10,        // 익절 = 증거금 대비 수익률(ROE) %
