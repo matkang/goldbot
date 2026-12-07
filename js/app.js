@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.5';
+const VERSION = '1.3.6';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1423,7 +1423,7 @@ const RENDER = {
       <button type="button" data-go="auto"><b>오토 모드 설정</b><span>진입 신호·배율·비중·익절·추가 진입·자동 손절 · 추가 기능(날씨별 배율·폭풍 비중 줄임·거미줄 진입·흐름 뚜렷) · 변동성 레이더</span></button>
       <button type="button" data-go="manual"><b>🗳 회의 진입 설정(수동)</b><span>사무실에서 직접 연 회의로 진입할 때 · 증거금·배율·익절/손절·최소 확신도·판정 바로 진입</span></button>
       ${cloud.OFF ? '' : `<button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : `${cloud.googleReady() ? 'Google이나 이메일' : '이메일'}로 로그인하면 앱을 꺼도 모의 투자·오토 모드가 계속 돌아요`}</span></button>`}
-      <button type="button" data-go="sync"><b>⇄ 기기 연동(깃허브)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '폰·패드·컴퓨터에서 같은 설정·기록 보기 · 깃허브 토큰 필요'}</span></button>
+      ${cloud.enabled() ? '' : `<button type="button" data-go="sync"><b>⇄ 기기 연동(깃허브)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '폰·패드·컴퓨터에서 같은 설정·기록 보기 · 깃허브 토큰 필요'}</span></button>`}
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
       <button type="button" data-act="sfx"><b>효과음 ${sfx.settings().on ? '켜짐' : '꺼짐'}</b><span>회의 말소리·판정·진입·익절/손절 소리 · 크기 ${Math.round(sfx.settings().vol * 100)}% · 누르면 ${sfx.settings().on ? '크기 바꾸기/끄기' : '켜기'} · 아이폰은 무음 모드면 안 들려요</span></button>
