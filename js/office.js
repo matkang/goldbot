@@ -17,7 +17,7 @@ export const STAFF = [
   { id: 'issue', name: 'Navi', role: '이슈 분석', team: 'an', x: 125, y: R1, hair: '#f0d24a', skin: '#f5d1b0', shirt: '#2f9a6a', style: 'side', acc: null,
     desc: '실제로 일어난 시장 이벤트를 잡아요. 급등락 봉, 거래량 폭증, 24시간 고점·저점 돌파를 점수화합니다. 프로 모드에서 뉴스 반영을 켜면 최근 12시간 뉴스의 좋은·나쁜 뉴스 수도 보고해요.' },
   { id: 'mood', name: 'Vibe', role: '시장 심리', team: 'an', x: 175, y: R1, hair: '#8b5cf6', skin: '#f5d1b0', shirt: '#5b3fa8', style: 'long', acc: 'headset',
-    desc: '바이비트 롱/숏 계좌 비율과 공포·탐욕 지수로 군중이 과열인지 겁먹었는지 봅니다(쏠리면 반대로).' },
+    desc: '바이비트 롱/숏 계좌 비율로 군중이 한쪽으로 쏠렸는지 봅니다(쏠리면 반대로).' },
   { id: 'bull', name: 'Ollie', role: '매수 논거', team: 'res', x: 25, y: R2, hair: '#e8892b', skin: '#eab48c', shirt: '#d9822b', style: 'spiky', acc: 'up',
     desc: '방금 나온 네 보고서로 오를 이유를 가장 세게 모으는 강세 논객이에요.' },
   { id: 'bear', name: 'Ursa', role: '매도 논거', team: 'res', x: 75, y: R2, hair: '#7a2a2a', skin: '#e8b48a', shirt: '#b8362b', style: 'cap', cap: '#4a1a1a', acc: 'down',

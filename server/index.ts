@@ -6,15 +6,7 @@ import { processLive, watchLive, liveClient, tgCommands, putLiveKey, delLiveKey,
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
-let fngCache: { at: number; v: unknown } | null = null;
-
-async function fearGreed() {
-  if (fngCache && Date.now() - fngCache.at < 30 * 60e3) return fngCache.v;
-  const r = await fetch('https://api.alternative.me/fng/?limit=1', { signal: AbortSignal.timeout(6000) });
-  const j = await r.json();
-  fngCache = { at: Date.now(), v: { value: +j.data[0].value, label: j.data[0].value_classification } };
-  return fngCache.v;
-}
+// 공포·탐욕 지수는 코인 전용이라 골드데스크는 안 받음(회의 fng = null)
 // 프로 '뉴스 반영'을 켠 사람만 회의에 뉴스를 넘김(끄면 undefined → 예전과 똑같은 판정). 못 받으면 null → 이번 판정엔 뉴스 빼고
 const newsOn = (S: any) => !!(S.settings && S.settings.pro && S.settings.pro.news);
 const newsArg = (S: any, sym: string) => (newsOn(S) ? news(sym).then((r: any) => r.items || []).catch(() => null) : Promise.resolve(undefined));
@@ -392,7 +384,7 @@ async function actHandler(req: Request) {
         const hint = `${k.apiKey.slice(0, 4)}••••${k.apiKey.slice(-3)}`;
         await markLive(uid, { on: true, hint });
         const n = await getNotify(uid);
-        if (n && n.tg_chat) await tgSend(n, `☁ [실전] 키(${hint})를 서버에 맡겼어요 — 이제 앱을 꺼도 실전 오토·알림이 돌아요. 안전장치: BTC·ETH·SOL·XRP·DOGE만 · 레버리지 ${(MM.strategy.LIMITS && MM.strategy.LIMITS.maxLev) || MAX_LEV}배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤. 급하면 여기에 /stop`);
+        if (n && n.tg_chat) await tgSend(n, `☁ [실전] 키(${hint})를 서버에 맡겼어요 — 이제 앱을 꺼도 실전 오토·알림이 돌아요. 안전장치: 골드데스크 8개 종목만 · 레버리지 ${(MM.strategy.LIMITS && MM.strategy.LIMITS.maxLev) || MAX_LEV}배까지 · 한 번 증거금 잔고의 50%까지 · 하루 손실 50%면 멈춤. 급하면 여기에 /stop`);
         tgOut.live = { on: true, hint };
       } else if (o.op === 'liveKeyDel') {
         await stopRun(uid, '서버에 맡긴 실전 키를 지움', true);

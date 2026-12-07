@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -262,7 +262,7 @@ function welcome() {
     ${cloud.googleReady() ? `<button type="button" class="btn gbtn big" data-w="google">${G_LOGO}<span>Google로 시작하기</span></button>` : ''}
     ${cloud.OFF ? '' : `<button type="button" class="btn ${cloud.googleReady() ? 'ghost' : 'primary'} big" data-w="email">✉ 이메일로 시작하기(24시간 서버)</button>`}
     <button type="button" class="btn ${cloud.OFF ? 'primary' : 'ghost'} big" data-w="local">${cloud.OFF ? '시작하기' : '로그인 없이 이 기기에서만 써보기'}</button>
-    <p class="dim small center">${cloud.OFF ? '기록과 키는 이 기기에만 남아요. 24시간 서버·텔레그램 알림은 다음 단계에서 붙여요.' : '로그인은 이메일과 비밀번호만 받아요. 로그인 없이 쓰면 기록이 이 기기에만 남고, 오토는 앱이 켜져 있을 때만 돌아요.'}<br><a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p></div>`;
+    <p class="dim small center">${cloud.OFF ? '기록과 키는 이 기기에만 남아요. 24시간 서버·텔레그램 알림은 다음 단계에서 붙여요.' : '로그인은 이메일 주소만 받아요(Google·이메일). 로그인 없이 쓰면 기록이 이 기기에만 남고, 오토는 앱이 켜져 있을 때만 돌아요.'}<br><a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p></div>`;
   document.body.appendChild(w);
   w.addEventListener('change', (e) => { if (e.target.id === 'w-agree') store.lsSet('agreed', e.target.checked); });
   w.addEventListener('click', async (e) => {
@@ -672,7 +672,7 @@ async function meetingData(sym) {
 // 회의 '분석 근거'의 뉴스(서버가 구글 뉴스에서 받아 10분 보관) — 프로 '뉴스 반영'을 켰을 때만 판정에도 씀
 async function newsFor(sym) {
   return cached(`news:${sym}`, async () => {
-    const r = await fetch(`${cloud.BASE}/functions/v1/bd/news?sym=${encodeURIComponent(sym)}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const r = await fetch(`${cloud.BASE}/functions/v1/gd/news?sym=${encodeURIComponent(sym)}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '뉴스를 못 받았어요');
     return j.items || [];
@@ -1708,7 +1708,7 @@ const RENDER = {
         ${num('f-hours', '실행 시간', a.hours, 0, 720, 1, '시간(0 = 끄기 전까지 계속)')}
         <label class="field sw"><span>추세 반대(약한) 신호 건너뛰기</span><input type="checkbox" id="f-weak" ${a.skipWeak ? 'checked' : ''}></label>
         <label class="field sw"><span>15분 흐름과 같은 방향만(그 종목 15분봉 흐름과 반대면 안 들어감)</span><input type="checkbox" id="f-btcalign" ${a.btcAlign !== false ? 'checked' : ''}></label>
-        <label class="field sw"><span>시장 쉬는 시간엔 쉬기(주말 토 아침~월 아침 · 매일 아침 1시간, 한국 시간)</span><input type="checkbox" id="f-mkthours" ${a.mktHours !== false ? 'checked' : ''}></label>
+        <label class="field sw"><span>시장 쉬는 시간엔 쉬기(주말 · 금·은·원유는 매일 아침 1시간 · 지수는 미국 증시 열린 때만)</span><input type="checkbox" id="f-mkthours" ${a.mktHours !== false ? 'checked' : ''}></label>
         <p class="dim small">금·은·원유·환율·지수는 기준 시장(미국 선물·외환·미국 증시)이 닫히면 바이비트 가격이 거의 멈춰 있다가 열릴 때 튈 수 있어요. 켜 두면 그때 새 진입·추가 매수만 쉬고, 열린 포지션 익절·손절은 계속 봐요.</p>
       </section>
       <section class="card" id="lossbrake"><div class="card-h"><b>손실 브레이크</b></div>

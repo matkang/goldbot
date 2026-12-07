@@ -545,7 +545,7 @@ async function addMore(sym, pos, t, src, { an, px, ap, fast = false }) {
     exitTxt = ` · 익절 ${tp}${sl !== undefined ? ` · 손절 ${sl}` : ''}`;
   }
   await tagTrade(sym, t.src || src);
-  log('add', sym, `[${SRC_NAME[src]}] ${short(sym)} ${pos.side === 'long' ? '롱' : '숏'} 같은 방향 신호로 추가 매수 (${t.adds}/${cfg.addMax ?? 3}) · 증거금 ${plan.margin.toFixed(2)} ${unit()}${exitTxt}${fast ? ' · 속도 조절(BTC 같은 방향이라 간격 절반)' : ''}`);
+  log('add', sym, `[${SRC_NAME[src]}] ${short(sym)} ${pos.side === 'long' ? '롱' : '숏'} 같은 방향 신호로 추가 매수 (${t.adds}/${cfg.addMax ?? 3}) · 증거금 ${plan.margin.toFixed(2)} ${unit()}${exitTxt}${fast ? ' · 속도 조절(15분 흐름이 같은 방향이라 간격 절반)' : ''}`);
   await refreshFn();
 }
 
