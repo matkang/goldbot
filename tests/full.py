@@ -145,6 +145,17 @@ with sync_playwright() as pw:
     pg.fill('#slin', str(round(avg * 0.99, 1))); pg.click('[data-act=sl]'); pg.wait_for_timeout(800)
     sl = idb(pg, 'paper')['pos']['XAUUSDT']['sl']
     check('B17 손절가 설정', abs(sl - avg * 0.99) < 1, f'{sl}')
+    m.price('XAUUSDT', round(avg * 1.006, 1)); pg.wait_for_timeout(1300)  # 수익률 약 +12%
+    dis = pg.evaluate("() => [...document.querySelectorAll('#poscard [data-act=tp]')].map(b => b.dataset.v + (b.disabled ? 'x' : ''))")
+    check('B17b 이미 넘은 익절 %(5·10) 버튼은 흐리게, 20%·없앰은 그대로', dis[:3] == ['5x', '10x', '20'] and dis[-1] == '0', str(dis))
+    msg = pg.evaluate("() => import('./js/actions.js').then(a => a.setTpPct({ sym: 'XAUUSDT', tpPct: 5 })).then(() => 'ok', e => e.message)")
+    tp2 = idb(pg, 'paper')['pos']['XAUUSDT']['tp']
+    check('B17c 이미 넘은 익절은 쉬운 말로 막고 익절은 그대로', '이미 수익률 5%를 넘었어요' in msg and abs(tp2 - avg * 1.01) < 1, f'{msg} · tp {tp2}')
+    m.price('XAUUSDT', round(avg * 0.999, 1)); pg.wait_for_timeout(1300)
+    pg.click('[data-act=slr][data-v="40"]'); pg.wait_for_timeout(800)
+    sl2 = idb(pg, 'paper')['pos']['XAUUSDT']['sl']
+    check('B17d 손절 다시 걸기 40%(평단 기준, 20배 → 2% 아래)', abs(sl2 - avg * 0.98) < 1, f'{sl2}')
+    pg.fill('#slin', str(round(avg * 0.99, 1))); pg.click('[data-act=sl]'); pg.wait_for_timeout(800)
     check('B18 차트 손절선 빨강', '손절:#ff4d5e' in (pg.get_attribute('#chart', 'data-lines') or ''))
     pg.click('[data-act=add][data-v="10"]'); pg.wait_for_timeout(300); confirm(pg); pg.wait_for_timeout(500)
     p1 = idb(pg, 'paper')['pos']['XAUUSDT']

@@ -63,6 +63,7 @@ input[type=range] { padding: 0; border: 0; background: none; accent-color: var(-
 .row2 { display: flex; gap: 8px; margin-top: 12px; }
 .row2 > * { flex: 1; }
 .chips, .coin-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip:disabled { opacity: .3; cursor: not-allowed; }
 .coin-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
 .chip { padding: 8px 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--card2); font-weight: 600; font-size: 13.5px; position: relative; white-space: nowrap; }
 .chip.on { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }

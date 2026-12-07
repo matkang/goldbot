@@ -64,6 +64,7 @@
 - 로그인하면 설정 메뉴의 깃허브 기기 연동(`#sync`)을 숨김(1.3.6~, 서버가 대신 맞춰 줌 · 실전 키 연동 🔑은 그대로).
 - 배경색(1.3.7~1.3.8, 형 · Coin Desk 3.4.4~3.4.6과 같게): 완전 검은색 — `--bg`·`--card`·`--card2` 모두 `#000`(두 `:root` 다, 픽셀 테마 쪽 156줄도) · 남색·짙은 회색 background도 #000 · `.seg button.on` `#26262b` · 선 `#363636`(예전 금빛 갈색 계열을 무채색으로). 금색 강조 `#f5c842`·사무실 그림은 그대로.
 - 사무실 그림(1.3.9~, 형): `office.js` 위쪽 벽·바닥 줄무늬·초상화 바탕을 검은색으로(직원·책상·창문·팀 구역 색은 그대로).
+- 1.4.0(Coin Desk 3.4.7~3.4.12와 같게): `actions.setTpPct`·`setSlPrice`·`setSlPct`가 지금 가격을 이미 넘은 익절·손절을 쉬운 말로 막음(넘은 % 버튼 흐림) · `engine.setExits` = 실전에서 이미 지난 익절·손절은 시장가로 바로 닫음(모의와 같게) · `app.js PCTS` 5·10~100% · `auto.officeRr`(회의 진입 익절 = 손절 거리 × N, 기본 2, `engine.planOf`) — Gold Desk 데이터 백테스트는 못 함(컨테이너에서 바이비트 막힘) · `runForTxt` 실행 시간 · `strategy.entryNo` 진입 차수 · 사무실 흰 칸막이(`office.js` legEnd = 줄 + 47). 시험 `tests/exits_unit.mjs`.
 - 쉬는 종목 표시(1.3.0~): 종목 버튼에 `marketClosed(지금, 0, 종목)`이면 🌙 + '쉬는중'(매매 `renderCoinChips` 1분마다 · 사무실 `renderCoins`).
 - 가짜 바이비트(`mock.py`)는 금(`XAUUSDT`)이 기준 가격(60000, 실제 금값과 다름 — 계산 시험용), 나머지는 ×0.05.
 - 회의 백테스트(연구용): `node office_bt_fetch.mjs`(바이비트 과거 봉 → `tests/bt_data/`) → `node office_bt.mjs [변형...]`. 변형 이름의 'BTC'는 '그 종목 15분 흐름'을 뜻함. `쉬는시간도` = 쉬는 시간에도 진입.

@@ -40,11 +40,11 @@ export const STAFF = [
 
 export const TEAMS = [
   { id: 'an', name: '분석실', x: 100, y: R1 - 16 },
-  { id: 'res', name: '리서치룸 · 토론', x: 50, y: R2 - 16 },
-  { id: 'scalp', name: '스캘핑 데스크', x: 150, y: R2 - 16 },
-  { id: 'risk', name: '리스크 위원회', x: 75, y: R3 - 16 },
-  { id: 'desk', name: '트레이딩 룸', x: 175, y: R3 - 16 },
-  { id: 'ceo', name: '대표실', x: 124, y: R4 - 16 },
+  { id: 'res', name: '리서치룸 · 토론', x: 50, y: R2 - 10 },
+  { id: 'scalp', name: '스캘핑 데스크', x: 150, y: R2 - 10 },
+  { id: 'risk', name: '리스크 위원회', x: 75, y: R3 - 10 },
+  { id: 'desk', name: '트레이딩 룸', x: 175, y: R3 - 10 },
+  { id: 'ceo', name: '대표실', x: 150, y: R4 - 10 },
 ];
 
 // 사람 상반신 12×11 (앉은 모습). H 머리 S 피부 E 눈 M 입 C 셔츠 D 셔츠 그림자
@@ -210,14 +210,15 @@ export function createOffice(root) {
       px(0, y + 5, W, 1, '#141414');
       for (let x = ((y * 7) % 31); x < W; x += 31) px(x, y, 1, 5, '#141414');
     }
-    px(2, R1 - 18, 196, 54, 'rgba(60,90,160,.22)');
-    px(2, R2 - 18, 96, 54, 'rgba(200,120,40,.2)');
-    px(102, R2 - 18, 96, 54, 'rgba(40,160,200,.18)');
-    px(2, R3 - 18, 146, 54, 'rgba(170,50,60,.2)');
-    px(152, R3 - 18, 46, 54, 'rgba(40,140,90,.24)');
-    px(100, R4 - 18, 98, 50, 'rgba(110,70,40,.35)');
-    px(100, R2 - 18, 1, 54, '#cfe3ef');
-    px(150, R3 - 18, 1, 54, '#cfe3ef');
+    // 팀 칸막이(1.4.0~ · Coin Desk 3.4.11~3.4.12와 같게): 방 배경색 대신 흰 칸막이로 팀을 나눔 — 가로(줄 사이)·세로(같은 줄 안)
+    const wallH = (y) => { px(0, y, W, 2, '#e9e9e9'); px(0, y + 2, W, 1, '#6f6f6f'); for (let x = 0; x < W; x += 25) px(x, y - 1, 2, 4, '#bdbdbd'); };
+    const wallV = (x, y0, y1) => { px(x, y0, 2, y1 - y0, '#e9e9e9'); px(x + 2, y0, 1, y1 - y0, '#6f6f6f'); };
+    // 가로 칸막이는 윗줄 책상 다리 끝(직원은 2배로 그려서 다리 끝 = 줄 + 46)에 맞춤
+    const legEnd = (r) => r + 47;
+    [R1, R2, R3].forEach((r) => wallH(legEnd(r)));
+    wallV(99, legEnd(R1) + 2, legEnd(R2));
+    wallV(149, legEnd(R2) + 2, legEnd(R3));
+    wallV(98, legEnd(R3) + 2, H);
     px(10, R4 - 6, 14, 24, '#5b5f6b'); px(12, R4 - 3, 10, 8, '#20222a'); px(15, R4 + 8, 6, 4, '#e6e6e6');
     if (frame % 120 < 60) px(17, R4 - 9 - ((frame / 10) % 4), 1, 3, 'rgba(255,255,255,.6)');
     px(34, R4 + 4, 10, 16, '#8b5a3c'); px(31, R4 - 7, 16, 12, '#3fae5a'); px(35, R4 - 13, 8, 7, '#55c271');

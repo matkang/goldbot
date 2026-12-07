@@ -16,13 +16,15 @@ import * as cloud from './cloud.js';
 import * as kv from './keyvault.js';
 import * as sfx from './sfx.js';
 import * as act from './actions.js';
-import { COINS, short, tick, marketClosed, nextOpen, CLOSED_TXT, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES, LIMITS, MANUAL, tpPrice as tpAt, fixedSlPrice as slAt } from './strategy.js';
+import { COINS, short, tick, marketClosed, nextOpen, CLOSED_TXT, analyze, staffLines, WEATHER, merge, tpPrice, fixedSlPrice, RULES, LIMITS, MANUAL, tpPrice as tpAt, fixedSlPrice as slAt, entryNo } from './strategy.js';
 import { createChart, fmtPrice, LINES } from './chart.js';
 import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.9';
+const VERSION = '1.4.0';
+// % 고르는 버튼: 5% + 10%~100% 10단위 전부(익절·손절·비중·추가 진입·닫기)
+const PCTS = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -590,6 +592,12 @@ function hScrollable(el) {
 
 // ── 상단 띠 ───────────────────────────────────────────────────
 // 화면 맨 위: 오토 실행 중 표시(어느 화면에서든)
+// 오토를 켠 뒤 지난 시간: '2시간 13분째' · 1시간 안 되면 '13분째' · 하루 넘으면 '1일 3시간째'
+function runForTxt(r) {
+  const ms = Math.max(0, Date.now() - (Number(r && r.startedAt) || Date.now()));
+  const d = Math.floor(ms / 86400e3); const h = Math.floor((ms % 86400e3) / 3600e3); const m = Math.floor((ms % 3600e3) / 60e3);
+  return d ? `${d}일 ${h}시간째` : h ? `${h}시간 ${m}분째` : `${m}분째`;
+}
 let autobarHtml = '';
 function renderAutoBar() {
   const el = $('#autobar');
@@ -603,7 +611,7 @@ function renderAutoBar() {
     const leftTxt = r.until > 0 ? `${Math.floor(left / 3600e3)}:${String(Math.floor((left % 3600e3) / 60e3)).padStart(2, '0')} 남음` : '끄기 전까지 계속';
     const open = Object.keys(r.trades || {}).length;
     const who = r.runner === 'server' || (!live && cloud.enabled()) ? '☁서버' : r.device && r.device !== DEVICE_ID ? (r.deviceName || '다른 기기') : '이 기기';
-    html = `<i class="ab-dot"></i><span class="ab-t">오토 실행 중 · ${live ? '실전' : '모의'} · ${who} · 오늘 ${r.day === engine.kstDay() ? r.count + open : open}/${r.maxTrades}회 · ${leftTxt}</span>`;
+    html = `<i class="ab-dot"></i><span class="ab-t">오토 실행 중 · ${runForTxt(r)} · ${live ? '실전' : '모의'} · ${who} · 오늘 ${r.day === engine.kstDay() ? r.count + open : open}/${r.maxTrades}회 · ${leftTxt}</span>`;
   }
   if (html === autobarHtml && el.hidden === !html) return;
   autobarHtml = html;
@@ -1037,6 +1045,9 @@ function updateRoe() {
   el.innerHTML = `<b>${signed(lp.roe, 2)}%</b><span>${signed(lp.upl)}</span><small>증거금 대비 수익률 · 손익 단위 ${unit()} · 가격 ${signed(lp.move, 2)}%</small>`;
   const m = $('#pmark');
   if (m) m.textContent = fmtPrice(lp.mark);
+  // 이미 넘은 수익률의 익절 버튼은 흐리게(바이비트가 받지 않음)
+  document.querySelectorAll('#poscard [data-act=tp]').forEach((b) => { const v = Number(b.dataset.v); b.disabled = v > 0 && v <= lp.roe; });
+  document.querySelectorAll('#poscard [data-act=slr]').forEach((b) => { const v = Number(b.dataset.v); b.disabled = v > 0 && v <= -lp.roe; }); // 이미 넘은 손실률
 }
 
 function renderPos() {
@@ -1047,7 +1058,7 @@ function renderPos() {
   const lp = livePnl(p);
   const mine = S.run && S.run.trades && S.run.trades[ui.sym];
   el.innerHTML = `<section class="card pos ${p.side}">
-    <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">${mine.adopted ? '오토(이어받음)' : `오토 ${mine.stage}차`}</span>` : '<span class="tag dim">직접</span>'}</div>
+    <div class="card-h"><b>${p.side === 'long' ? '롱' : '숏'} ${p.lev}배</b>${mine ? `<span class="tag">${mine.adopted ? '오토(이어받음)' : `오토 ${entryNo(mine)}차`}</span>` : '<span class="tag dim">직접</span>'}</div>
     <div class="roe-big" id="roebig"></div>
     <div class="grid4">
       <div><small>수량</small>${p.size}</div><div><small>평단</small>${fmtPrice(p.avg)}</div>
@@ -1056,12 +1067,14 @@ function renderPos() {
       <div><small>청산가</small>${p.liq ? fmtPrice(p.liq) : '-'}</div><div></div>
     </div>
     <div class="lbl">익절 다시 걸기 (평단 기준 수익률)</div>
-    <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip" data-act="tp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip" data-act="tp" data-v="0">없앰</button></div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip" data-act="tp" data-v="${v}"${v <= lp.roe ? ' disabled' : ''}>${v}%</button>`).join('')}<button type="button" class="chip" data-act="tp" data-v="0">없앰</button></div>
+    <div class="lbl">손절 다시 걸기 (평단 기준 손실률)</div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip" data-act="slr" data-v="${v}"${v <= -lp.roe ? ' disabled' : ''}>${v}%</button>`).join('')}<button type="button" class="chip" data-act="slr" data-v="0">없앰</button></div>
     <div class="lbl">추가 진입 (사용 가능 잔고의)</div>
-    <div class="chips">${[10, 20, 30, 40, 50].map((v) => `<button type="button" class="chip" data-act="add" data-v="${v}">${v}%</button>`).join('')}</div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip" data-act="add" data-v="${v}">${v}%</button>`).join('')}</div>
     <div class="lbl">닫기</div>
-    <div class="chips">${[10, 20, 30, 40, 50].map((v) => `<button type="button" class="chip" data-act="close" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip danger" data-act="close" data-v="100">전부 닫기</button></div>
-    <div class="lbl">손절가</div>
+    <div class="chips">${PCTS.slice(0, -1).map((v) => `<button type="button" class="chip" data-act="close" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip danger" data-act="close" data-v="100">전부 닫기</button></div>
+    <div class="lbl">손절가 직접</div>
     <div class="row2"><input id="slin" inputmode="decimal" placeholder="${p.sl ? fmtPrice(p.sl) : '가격 입력'}"><button type="button" class="btn" data-act="sl">손절 걸기</button></div>
   </section>`;
 }
@@ -1076,11 +1089,11 @@ function renderOrder() {
     <div class="lbl">배율 <b id="levv">${ui.lev}배</b></div>
     <input type="range" id="levr" min="1" max="100" value="${ui.lev}">
     <div class="lbl">증거금 (사용 가능 잔고의)</div>
-    <div class="chips">${[10, 20, 30, 40, 50].map((v) => `<button type="button" class="chip ${ui.pct === v ? 'on' : ''}" data-act="pct" data-v="${v}">${v}%</button>`).join('')}</div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip ${ui.pct === v ? 'on' : ''}" data-act="pct" data-v="${v}">${v}%</button>`).join('')}</div>
     <div class="lbl">익절 (증거금 대비 수익률)</div>
-    <div class="chips">${[5, 10, 20, 30].map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip ${ui.tp === v ? 'on' : ''}" data-act="tpp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${ui.tp === 0 ? 'on' : ''}" data-act="tpp" data-v="0">없음</button></div>
     <div class="lbl">손절 (증거금 대비 손실률)</div>
-    <div class="chips">${[5, 10, 20, 30, 50].map((v) => `<button type="button" class="chip ${ui.sl === v ? 'on' : ''}" data-act="slp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${!ui.sl ? 'on' : ''}" data-act="slp" data-v="0">없음</button></div>
+    <div class="chips">${PCTS.map((v) => `<button type="button" class="chip ${ui.sl === v ? 'on' : ''}" data-act="slp" data-v="${v}">${v}%</button>`).join('')}<button type="button" class="chip ${!ui.sl ? 'on' : ''}" data-act="slp" data-v="0">없음</button></div>
     <div class="preview" id="preview">…</div>
     <button type="button" class="btn big ${ui.side}" data-act="order">${S.client ? `${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 시장가 주문${S.mode === 'paper' ? ' (모의)' : ''}` : '키 연결하고 주문하기'}</button>
   </section>`;
@@ -1126,13 +1139,13 @@ function renderAuto() {
     const elsewhere = S.run.env === 'live' && S.run.runner !== 'server' && S.run.device && S.run.device !== DEVICE_ID && Date.now() - (S.run.hb || 0) <= 180e3;
     body = `<p class="st on">⚡ 오토 모드 중 — ${S.run.symbols.map(short).join('·')} · ${TF_NAME[a.tf || '5']}</p>
       ${elsewhere ? `<p class="dim small">📱 ${esc(S.run.deviceName || '다른 기기')}에서 돌리는 중 — 이 기기는 보기만 해요. 그 기기가 3분 넘게 꺼져 있으면 이 기기가 이어받아요(이 앱이 켜져 있을 때).</p>` : S.run.env === 'live' && S.run.runner !== 'server' ? `<p class="dim small">📱 실전 오토는 이 기기가 돌려요 — 앱을 꺼 두면 멈춰 있다가, 다른 기기가 켜져 있으면 그 기기가 이어받아요.</p>${cloud.enabled() ? '' : `<p class="warn" id="dup-warn">${DUP_WARN}</p>`}` : ''}
-      <p class="dim">오늘 ${(S.run.day === engine.kstDay() ? S.run.count : 0) + ownN}/${S.run.maxTrades}회(끝남 ${S.run.day === engine.kstDay() ? S.run.count : 0} · 진행 ${ownN}${trades.length > ownN ? ` · 이어받음 ${trades.length - ownN}` : ''}) · 횟수는 매일 0시에 새로 · ${S.run.until > 0 ? `남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분` : '끄기 전까지 계속'}${pro ? ' · 날씨별 배율' : ''}</p>
+      <p class="dim">${runForTxt(S.run)} 실행 중 · 오늘 ${(S.run.day === engine.kstDay() ? S.run.count : 0) + ownN}/${S.run.maxTrades}회(끝남 ${S.run.day === engine.kstDay() ? S.run.count : 0} · 진행 ${ownN}${trades.length > ownN ? ` · 이어받음 ${trades.length - ownN}` : ''}) · 횟수는 매일 0시에 새로 · ${S.run.until > 0 ? `남은 시간 ${Math.floor(left / 3600e3)}시간 ${Math.floor((left % 3600e3) / 60e3)}분` : '끄기 전까지 계속'}${pro ? ' · 날씨별 배율' : ''}</p>
       ${S.run.pauseUntil && S.run.pauseUntil > Date.now() ? `<p class="warn" id="brake-on">⏸ 손실 브레이크 — 한국 시간 ${new Date(S.run.pauseUntil + 9 * 3600e3).toISOString().slice(11, 16)}까지 새 진입을 쉬어요(열린 포지션 관리는 계속)</p>
       <button type="button" class="btn ghost" data-act="brakeoff" id="brake-off">손실 브레이크 풀기</button>` : ''}
       <p class="dim">${autoSummary(a)}</p>
       ${mktLine(a)}
       ${a.btcAlign !== false && S.run.symbols.some((x) => engine.marketNow(x) !== undefined) ? `<p class="dim small">15분 흐름: ${S.run.symbols.filter((x) => engine.marketNow(x) !== undefined).map((x) => `${short(x)} ${{ up: '오름(롱만)', down: '내림(숏만)' }[engine.marketNow(x)] || '애매(양쪽)'}`).join(' · ')}</p>` : ''}
-      ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.adopted ? '이어받음' : `${t.stage}차`}${t.web && t.web.n > 1 ? ` · 거미줄 ${t.web.done}/${t.web.n}칸` : ''}`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
+      ${trades.length ? `<p>${trades.map(([s, t]) => `${short(s)} ${t.side === 'long' ? '롱' : '숏'} ${t.adopted ? '이어받음' : `${entryNo(t)}차`}${t.web && t.web.n > 1 ? ` · 거미줄 ${t.web.done}/${t.web.n}칸` : ''}`).join(' · ')}</p>` : '<p class="dim">신호 기다리는 중</p>'}
       ${!sync.isLeader() ? `<p class="warn">⇄ 지금 ${esc(sync.info.other || '다른 기기')}에서 오토 모드가 돌고 있어요. 이 기기는 보기만 해요. 여기서 주문하거나 멈추면 이 기기가 넘겨받아요.</p>` : ''}
       ${serverRuns() ? `<p class="dim">☁ 24시간 서버가 1분마다 판단해요 — 폰·패드를 꺼도 계속돼요 · ${beatText()}</p>` : `<p class="warn">이 화면을 켜 두세요. 화면이 꺼지거나 다른 앱으로 가면 새 진입·추가 진입을 하지 않아요(바이비트에 걸린 익절·손절은 그대로 작동).</p>`}
       <button type="button" class="btn danger" data-act="autostop">오토 모드 멈추기</button>`;
@@ -1236,6 +1249,7 @@ async function onTradeClick(e) {
       }
       break;
     }
+    case 'slr': guard(() => act.setSlPct({ sym: ui.sym, slPct: v }), v ? '손절을 걸었어요' : '손절을 없앴어요'); break;
     case 'sl': {
       const raw = $('#slin').value.replace(/,/g, '').trim();
       const price = raw === '' ? 0 : Number(raw);
@@ -1700,6 +1714,8 @@ const RENDER = {
         ${num('f-trades', '하루 최대 매매', a.maxTrades, 1, 200, 1, '회')}
         ${num('f-addmax', '같은 방향 추가 매수', a.addMax ?? 3, 0, 10, 1, '회까지')}
         ${num('f-addgap', '추가 매수 간격', a.addGapMin ?? 15, 1, 720, 1, '분 이상')}
+        ${num('f-orr', '회의 진입 익절 거리', a.officeRr ?? 2, 1, 3, 0.1, '× 손절 거리')}
+        <p class="dim small">오토의 회의 진입 익절을 손절 거리의 몇 배에 걸지예요. 2 = 예전 그대로. 낮추면 익절이 가까워져 더 자주 익절하지만 한 번 수익이 작아져요. 금·은·원유·환율·지수로는 아직 백테스트로 비교하지 못했어요 — 바꾸면 모의 오토로 며칠 지켜보세요.</p>
         ${num('f-oconf', '회의 진입 확신도', a.officeMinConf ?? 65, 50, 95, 5, '% 이상')}
         ${num('f-ocnt', '회의 같은 방향 판정 연속', a.officeConfirm ?? 1, 1, 4, 1, '번 나오면 진입')}
         ${num('f-addconf', '추가 매수 확신도(회의)', a.addMinConf ?? 75, 50, 100, 1, '% 이상')}
@@ -1784,7 +1800,7 @@ const RENDER = {
           ...S.settings,
           auto: {
             ...a, officeTf: otf, tf: atf, rule: $('#f-rule').value, brkN: n('f-brkn', 5, 200), exit: aexit, slAtr: n('f-slatr', 0.3, 10), tpAtr: n('f-tpatr', 0.3, 20), riskPct: n('f-risk', 0.1, 10), source: src, symbols: syms, lev: n('f-lev', 1, 100), firstPct: n('f-first', 1, 50), tpPct: n('f-tp', 1, 200), slPct: n('f-slpct', 0, 99),
-            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), officeMinConf: Math.round(n('f-oconf', 50, 95)), officeConfirm: Math.round(n('f-ocnt', 1, 4)), lossStreak: Math.round(n('f-lstreak', 0, 10)), lossPauseH: n('f-lpause', 1, 48), dayLossPct: n('f-dayloss', 5, 50), addMinConf: Math.round(n('f-addconf', 50, 100)), addConfirm: Math.round(n('f-addcnt', 1, 5)), hours: n('f-hours', 0, 720), skipWeak: $('#f-weak').checked, btcAlign: $('#f-btcalign').checked, mktHours: $('#f-mkthours').checked,
+            maxTrades: Math.round(n('f-trades', 1, 200)), addMax: Math.round(n('f-addmax', 0, 10)), addGapMin: n('f-addgap', 1, 720), officeMinConf: Math.round(n('f-oconf', 50, 95)), officeRr: Math.round(n('f-orr', 1, 3) * 10) / 10, officeConfirm: Math.round(n('f-ocnt', 1, 4)), lossStreak: Math.round(n('f-lstreak', 0, 10)), lossPauseH: n('f-lpause', 1, 48), dayLossPct: n('f-dayloss', 5, 50), addMinConf: Math.round(n('f-addconf', 50, 100)), addConfirm: Math.round(n('f-addcnt', 1, 5)), hours: n('f-hours', 0, 720), skipWeak: $('#f-weak').checked, btcAlign: $('#f-btcalign').checked, mktHours: $('#f-mkthours').checked,
             autoSl: $('#f-sl').checked, slAfterStage: Math.round(n('f-slafter', 1, 4)), slDistPct: n('f-sldist', 10, 98),
             dca: dca.map((d) => (d.sizePct === 0 ? { ...d, lossPct: 999, forcePct: 999 } : d)),
           },
@@ -2306,7 +2322,7 @@ function autoSummary(a, pro = S.settings.pro) {
   const lev = pro.on ? '날씨별 배율' : `${a.lev}배`;
   if (a.exit === 'atr') return `${rule} · ${lev} · 손절 ${a.slAtr} ATR · 익절 ${a.tpAtr} ATR · 1회 위험 ${a.riskPct}% · 물타기 없음`;
   const dcaTxt = a.dca.filter((d) => d.sizePct > 0).map((d) => `${d.stage}차 ${d.sizePct}%`).join('·') || '없음';
-  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · 15분 흐름 따라' : ''}${a.mktHours !== false ? ' · 쉬는 시간 쉼' : ''}${(a.source || 'rule') !== 'rule' ? ` · 회의 확신 ${a.officeMinConf ?? 65}%↑${(a.officeConfirm ?? 1) > 1 ? `·${a.officeConfirm}번 연속` : ''}` : ''}`;
+  return `${rule} · ${lev} · 1차 ${a.firstPct}% · 익절 ${a.tpPct}% · 손절 ${a.slPct > 0 ? `${a.slPct}%` : '없음'} · 물타기 ${dcaTxt} · 자동 손절 ${a.autoSl ? `${a.slAfterStage}차 뒤` : '끔'}${a.skipWeak ? ' · 약한 신호 제외' : ''}${a.btcAlign !== false ? ' · 15분 흐름 따라' : ''}${a.mktHours !== false ? ' · 쉬는 시간 쉼' : ''}${(a.source || 'rule') !== 'rule' ? ` · 회의 확신 ${a.officeMinConf ?? 65}%↑${(a.officeRr ?? 2) !== 2 ? ` · 회의 익절 ×${a.officeRr}` : ''}${(a.officeConfirm ?? 1) > 1 ? `·${a.officeConfirm}번 연속` : ''}` : ''}`;
 }
 // 큰 수익률은 짧게(+12,345% → +12,345%, 소수점 없음)
 const pctBig = (v) => `${signed(v, Math.abs(v) >= 1000 ? 0 : 1)}%`;

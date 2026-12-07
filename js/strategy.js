@@ -77,6 +77,7 @@ export const DEFAULTS = Object.freeze({
     addMax: 3,        // 같은 방향 신호(규칙·회의)가 또 나오면 추가 매수 — 한 포지션에 최대 몇 번(0 = 안 함)
     addGapMin: 15,    // 추가 매수 사이 최소 간격(분)
     officeMinConf: 65, // 회의 첫 진입: 확신도가 이만큼은 돼야(낮은 확신 판정은 건너뜀)
+    officeRr: 2,       // 회의 진입 익절 거리 = 손절 거리 × 이 배수(2 = 예전 그대로 · 낮추면 익절이 가까워져 자주 익절, 대신 한 번 수익이 작아짐)
     officeConfirm: 1,  // 회의 첫 진입: 같은 방향 판정이 연달아 이만큼 나와야(1 = 판정 한 번이면 진입 · 2 이상이면 반짝한 판정 거름)
     lossStreak: 3,    // 손실 브레이크: 오토가 연달아 이만큼 손실이면 새 진입을 쉼(0 = 안 씀)
     lossPauseH: 2,    // 쉬는 시간(시간)
@@ -352,3 +353,6 @@ export function staffLines(sym, a) {
     signal: a.signal ? `${short(sym)} ${a.signal.side === 'long' ? '롱' : '숏'} 신호! (${a.signal.strength === 'strong' ? '강함' : '약함'})` : null,
   };
 }
+
+// 몇 번째 진입인지(화면 'N차'): 처음 진입 = 1차, 물타기(stage)·같은 방향 추가 매수(adds)마다 +1 — 거미줄 칸 채움은 1차를 나눠 넣는 거라 안 셈
+export const entryNo = (t) => (Number(t && t.stage) || 1) + (Number(t && t.adds) || 0);
