@@ -62,6 +62,7 @@
 - 단위: `node mkt_unit.mjs`(시장 쉬는 시간: 시간 계산·오토 진입/추가 매수 막힘·백테스트), `node unit.mjs`, `node add_unit.mjs`, `node pro_unit.mjs`, `node strict_unit.mjs`, `node adopt_unit.mjs`, `node paper_unit.mjs`, `node bt_unit.mjs`.
 - 바이트데스크 서버 테스트(`srv_ui`, `tg_ui`, `login_ui`, `vault_ui`, `sync_diet`, `server/live_test`)는 아직 안 가져옴(형: 테스트 최소로). `rest_ui.py` = 🌙 쉬는중 · 이메일 가입 화면 · bd에 안 붙는지.
 - 로그인하면 설정 메뉴의 깃허브 기기 연동(`#sync`)을 숨김(1.3.6~, 서버가 대신 맞춰 줌 · 실전 키 연동 🔑은 그대로).
+- 배경색(1.3.7~, 형): 검은색 — `--bg #000` · 카드 `#121212`/`#1c1c1c` · 선 `#363636`(예전 금빛 갈색 계열을 무채색으로). 금색 강조 `#f5c842`·사무실 그림은 그대로.
 - 쉬는 종목 표시(1.3.0~): 종목 버튼에 `marketClosed(지금, 0, 종목)`이면 🌙 + '쉬는중'(매매 `renderCoinChips` 1분마다 · 사무실 `renderCoins`).
 - 가짜 바이비트(`mock.py`)는 금(`XAUUSDT`)이 기준 가격(60000, 실제 금값과 다름 — 계산 시험용), 나머지는 ×0.05.
 - 회의 백테스트(연구용): `node office_bt_fetch.mjs`(바이비트 과거 봉 → `tests/bt_data/`) → `node office_bt.mjs [변형...]`. 변형 이름의 'BTC'는 '그 종목 15분 흐름'을 뜻함. `쉬는시간도` = 쉬는 시간에도 진입.
