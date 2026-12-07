@@ -78,6 +78,19 @@ export const viaGoogle = () => !!(sess && sess.via === 'google');
 // 이 기기에서 만든 비밀값(verifier)이 있어야 돌아온 코드를 로그인으로 바꿀 수 있어서, 주소창에 코드가 보여도 남이 못 씀
 const b64url = (u8) => { let s = ''; for (const c of u8) s += String.fromCharCode(c); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 export const appUrl = () => `${location.origin}${location.pathname}`;
+// 서버에 Google 로그인이 켜져 있는지(Supabase 대시보드에서 켜면 true) — 켜져 있을 때만 버튼을 보여 줌. 마지막 값은 기기에 기억
+export const googleReady = () => !OFF && !!store.lsGet('gOn', false);
+export async function checkGoogle() {
+  if (OFF) return false;
+  try {
+    const r = await fetch(`${BASE}/auth/v1/settings`, { headers: { apikey: PK }, cache: 'no-store' });
+    const j = await r.json();
+    const on = !!(j && j.external && j.external.google);
+    const changed = on !== googleReady();
+    store.lsSet('gOn', on);
+    return changed;
+  } catch { return false; }
+}
 export async function googleStart() {
   if (OFF) throw new Error('Gold Desk는 아직 24시간 서버가 없어요');
   const v = b64url(crypto.getRandomValues(new Uint8Array(48)));

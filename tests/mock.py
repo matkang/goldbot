@@ -153,6 +153,8 @@ class Mock:
 
     def attach(self, ctx):
         ctx.route(re.compile(r'https://api(-demo|-testnet)?\.bybit\.com/.*'), self.handle)
+        # 골드데스크 서버의 Google 로그인 켬/끔 확인(테스트에선 꺼진 걸로)
+        ctx.route('https://cjxvwnzttivklzodsrod.supabase.co/auth/v1/settings', lambda r: r.fulfill(status=200, headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json'}, body=json.dumps({'external': {'google': False, 'email': True}})))
         ctx.add_init_script('globalThis.GD_TEST_OPEN = true')  # 주말에 돌려도 시장 열림(쉬는 시간 테스트는 따로 끔)
         ctx.route('https://api.alternative.me/**', lambda r: r.fulfill(status=200, headers={'access-control-allow-origin': '*', 'content-type': 'application/json'}, body=json.dumps({'data': [{'value': '28', 'value_classification': 'Fear'}]})))
         ctx.route_web_socket(re.compile(r'wss://stream\.bybit\.com/v5/public/linear'), self.on_pub)
