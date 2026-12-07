@@ -622,3 +622,11 @@ details.card[open] > summary { margin-bottom: 8px; }
 /* 오토 모드 설정 맨 아래 '추가 기능'(1.2.0~) */
 .auto-more-h { margin: 24px 2px 6px; font-size: 18px; color: #f5c842; text-shadow: 2px 2px 0 #000; }
 .auto-more-h small { display: block; font-size: 12px; text-shadow: none; margin-top: 2px; }
+
+/* 시장 쉬는 종목 — 🌙 쉬는중(1.3.0~) */
+.chip.rest:not(.on) { opacity: .7; }
+.croe.rest { color: #8fa0d8; font-weight: 700; }
+.pchip em.rest { display: block; font-style: normal; font-size: 10px; color: #8fa0d8; }
+.moon { font-style: normal; }
+.chip.on .moon, .pchip.on .moon { filter: brightness(.35) saturate(2); }
+.chip.on .croe.rest, .pchip.on em.rest { color: #2a2f6a; }

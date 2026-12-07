@@ -26,7 +26,14 @@
   - 테스트 전용 `globalThis.GD_TEST_OPEN = true`면 항상 열림(`mock.attach`·단위 테스트가 켬 — 주말에도 테스트가 돌게). 쉬는 시간 시험은 `mkt_unit.mjs`가 `Date.now`를 바꿔서.
 - **흐름 맞추기**: 바이트데스크의 'BTC 흐름'(`auto.btcAlign`·`pro.btcStrict`·`pro.addSpeed`)을 **그 종목 자기 15분 흐름**으로 바꿈(`engine.marketDir(sym)`, 종목별 캐시). 설정 이름(`btcAlign`, `btcStrict`)은 그대로, 화면 글자만 '15분 흐름'·'흐름 뚜렷할 때만'.
 - 회의: 코인 전용 공포·탐욕 지수(alternative.me) 뺌(`fng: null`). 24시간 큰 변동 기준 5% → 3%. 가격 소수 자리: 1000↑ 2자리, 10↑ 3자리, 그 밑 5자리(유로/달러 등).
-- **서버 없음(1단계)**: `cloud.OFF = true` — 로그인·24시간 서버·텔레그램·키 금고·뉴스 반영 화면을 숨기고 `http()`가 바로 실패. **바이트데스크 서버(bd)에 절대 붙이지 말 것**(같은 계정의 코인 설정·모의 계좌를 덮어씀). CSP `connect-src`에도 Supabase 없음. 2단계에서 Gold Desk 전용 서버를 만들면 `OFF=false`, `BASE`·`PK`를 새 서버로.
+- **24시간 서버(1.3.0~)**: 골드데스크 전용 Supabase 프로젝트 `골드데스크`(ref `cjxvwnzttivklzodsrod`, 서울) · Edge Function **`gd`**(`verify_jwt` false). **바이트데스크 프로젝트(`ywpdwcnzkykbbqocgzew`, 함수 bd)와 완전히 따로** — 계정·표·크론 모두 다름. `cloud.js` BASE·PK는 골드데스크 것, 절대 bd로 바꾸지 말 것. CSP `connect-src`에 골드데스크 Supabase만.
+  - 서버 코드 = `server/*.ts`(바이트데스크 서버 복사 후: 저장소 goldbot · 함수 /gd/ · 실전 허용 8종목 `live.ts ALLOWED` · 공포·탐욕 안 씀 · 뉴스 검색어 `core.ts NEWS_Q` · 키 암호 salt `golddesk-live-key-v1`).
+  - 배포된 함수는 한 줄짜리: `import 'https://cdn.jsdelivr.net/gh/matkang/goldbot@<커밋>/server/index.ts'` — 서버 코드를 바꾸면 push 후 그 커밋으로 `deploy_edge_function`(name `gd`, verify_jwt false, 파일 index.ts 하나).
+  - 앱 코드는 `server.json` 커밋을 따라감(바이트데스크와 같은 방식) → 앱 배포 때 server.json도 올릴 것.
+  - 로그인 = **이메일+비밀번호**(Google 없음): `/gd/signup`이 확인된 계정으로 바로 만들어 줌(`cloud.signup`) · 자리 20명(`app_secret.max_users`) · 맨 처음 계정 = 관리자.
+  - 크론: `golddesk-tick`(1분) · `golddesk-watch-live`(15초) · `golddesk-watch`(5분, 서버 멈춤 텔레그램) · `golddesk-backup`(매일 03:07 KST).
+  - 텔레그램: 바이트데스크와 **다른 봇**을 쓰라고 화면에 안내(같은 봇이면 명령이 섞임).
+  - 이 컨테이너에선 골드데스크 Supabase 주소가 막혀 있음 → 확인은 SQL `net.http_get(.../gd/health)` 후 `net._http_response`로.
 - **같은 사이트(matkang.github.io) 분리**: IndexedDB `golddesk`, localStorage 키 앞글자 `gd.`(`store.lsGet/lsSet/lsClear` — 직접 `localStorage` 쓰지 말 것), 캐시 `gd-`, Web Lock `golddesk-engine`, 주문 꼬리표 `gd-…`, 깃허브 연동 파일 `golddesk-sync.json`. '이 기기 데이터 지우기'는 `gd.` 키만 지움.
 - 바이트데스크와 같은 바이비트 계좌를 쓰면 바이트데스크 서버의 하루 손실 한도·매매 기록·텔레그램에 금 매매가 섞임 → 앱(실전 연결 화면·가이드)이 **서브 계정**을 권함.
 - 프로 화면·안내의 백테스트 숫자는 바이트데스크(코인) 숫자라 뺌 — 금·은·원유로 백테스트하기 전엔 '검증 전'으로만 씀(남의 숫자 베끼지 않음).
@@ -37,7 +44,7 @@
 ## 배포 순서(앱을 바꿀 때마다)
 - 형 지시: 앱을 바꾸면 **묻지 말고 항상 바로 배포**(바이트데스크와 같음).
 1. `js/app.js`의 `VERSION`과 `sw.js` 캐시 이름(`gd-x.y.z`)을 같이 올림(`grep -rl "x.y.z" js sw.js | xargs sed -i 's/x.y.z/x.y.w/g'` — 바이트데스크 버전 숫자와 헷갈리지 않게 확인).
-2. 테스트 → 커밋 → `main`에 push(서버가 없어서 server.json 단계 없음).
+2. 테스트 → 커밋 → 그 커밋 해시를 `server.json`에 적고 한 번 더 커밋 → `main`에 push → 서버 `/gd/health`의 `commit`이 새 것인지 확인(5분 안).
 3. https://matkang.github.io/goldbot/js/app.js 에 새 `VERSION`이 보이는지 확인(몇 분 걸림).
 4. 버전별 백업: GitHub Action이 `v<VERSION>` 태그·Release를 만들었는지 확인(`gh api repos/matkang/goldbot/git/refs/tags/vx.y.z`).
 
@@ -50,7 +57,8 @@
 - 형 지시: **필요한 테스트만**(토큰 아끼기) — 바꾼 곳에 맞는 단위 테스트 + 필요하면 UI 테스트 한두 개.
 - `cd tests && python3 full.py`(114개, 약 6분) — 앱 전반. 바꾼 곳에 맞는 파일도 같이: `auto.py`·`auto_both.py`(오토), `live_auto.py`(실전 오토), `office_gate.py`, `lock_ui.py`, `endless_ui.py`, `dupwarn_ui.py`, `swipe_ui.py`, `fit_test.py`, `sfx_test.py`, `manual_ui.py`, `pro_ui.py`, `sync_test.py`(깃허브 연동) 등.
 - 단위: `node mkt_unit.mjs`(시장 쉬는 시간: 시간 계산·오토 진입/추가 매수 막힘·백테스트), `node unit.mjs`, `node add_unit.mjs`, `node pro_unit.mjs`, `node strict_unit.mjs`, `node adopt_unit.mjs`, `node paper_unit.mjs`, `node bt_unit.mjs`.
-- 바이트데스크에만 있던 서버·로그인·텔레그램·키 금고 테스트(`cloud_test`, `srv_ui`, `tg_ui`, `login_ui`, `vault_ui`, `sync_diet`, `server/`)는 뺌 — 서버를 붙이면 다시 가져올 것.
+- 바이트데스크 서버 테스트(`srv_ui`, `tg_ui`, `login_ui`, `vault_ui`, `sync_diet`, `server/live_test`)는 아직 안 가져옴(형: 테스트 최소로). `rest_ui.py` = 🌙 쉬는중 · 이메일 가입 화면 · bd에 안 붙는지.
+- 쉬는 종목 표시(1.3.0~): 종목 버튼에 `marketClosed(지금, 0, 종목)`이면 🌙 + '쉬는중'(매매 `renderCoinChips` 1분마다 · 사무실 `renderCoins`).
 - 가짜 바이비트(`mock.py`)는 금(`XAUUSDT`)이 기준 가격(60000, 실제 금값과 다름 — 계산 시험용), 나머지는 ×0.05.
 - 회의 백테스트(연구용): `node office_bt_fetch.mjs`(바이비트 과거 봉 → `tests/bt_data/`) → `node office_bt.mjs [변형...]`. 변형 이름의 'BTC'는 '그 종목 15분 흐름'을 뜻함. `쉬는시간도` = 쉬는 시간에도 진입.
 - 각 테스트는 끝에 `총 N개 중 통과 M개`를 찍음. 새 기능엔 테스트를 같이 추가.

@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.2.4';
+const VERSION = '1.3.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -255,13 +255,13 @@ function welcome() {
     <ul class="w-feat">
       <li><i>🏢</i><span><b>사무실 회의</b> — 롱·숏·관망 판정과 확신도</span></li>
       <li><i>🧪</i><span><b>모의 투자</b> — 키 없이 실제 시세로 연습</span></li>
-      <li><i>🤖</i><span><b>오토 모드</b> — 정한 규칙대로 알아서 매매(앱을 켜 둔 동안)</span></li>
+      <li><i>🤖</i><span><b>오토 모드</b> — 정한 규칙대로 알아서 매매(로그인하면 앱을 꺼도 서버가 24시간)</span></li>
       <li><i>🌙</i><span><b>시장 쉬는 시간</b> — 주말·매일 1시간은 오토가 새 진입을 쉬어요</span></li>
     </ul>
     ${agreeBox('w-agree')}
-    ${cloud.OFF ? '' : `<button type="button" class="btn gbtn big" data-w="google">${G_LOGO}<span>Google로 시작하기</span></button>`}
+    ${cloud.OFF ? '' : '<button type="button" class="btn primary big" data-w="email">✉ 이메일로 시작하기(24시간 서버)</button>'}
     <button type="button" class="btn ${cloud.OFF ? 'primary' : 'ghost'} big" data-w="local">${cloud.OFF ? '시작하기' : '로그인 없이 이 기기에서만 써보기'}</button>
-    <p class="dim small center">${cloud.OFF ? '기록과 키는 이 기기에만 남아요. 24시간 서버·텔레그램 알림은 다음 단계에서 붙여요.' : 'Google 로그인은 이메일 주소만 받아요. 로그인 없이 쓰면 기록이 이 기기에만 남아요.'}<br><a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p></div>`;
+    <p class="dim small center">${cloud.OFF ? '기록과 키는 이 기기에만 남아요. 24시간 서버·텔레그램 알림은 다음 단계에서 붙여요.' : '로그인은 이메일과 비밀번호만 받아요. 로그인 없이 쓰면 기록이 이 기기에만 남고, 오토는 앱이 켜져 있을 때만 돌아요.'}<br><a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p></div>`;
   document.body.appendChild(w);
   w.addEventListener('change', (e) => { if (e.target.id === 'w-agree') store.lsSet('agreed', e.target.checked); });
   w.addEventListener('click', async (e) => {
@@ -290,6 +290,21 @@ async function guard(fn, okMsg) {
     document.body.classList.remove('busy');
   }
 }
+
+// 종목 버튼 — 전부 작게(포지션 있으면 점·수익률, 시장이 쉬면 🌙 쉬는중)
+const restNow = (c) => !!marketClosed(Date.now(), 0, c);
+function renderCoinChips() {
+  const box = $('#coins');
+  if (!box) return;
+  box.innerHTML = COINS.map((c) => {
+    const p = posOf(c);
+    const r = p ? livePnl(p).roe : 0;
+    const na = S.na && S.na[c];
+    const rest = !na && restNow(c);
+    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}${rest ? ' rest' : ''}" data-sym="${c}"${na ? ' disabled title="바이비트에 아직 없어요"' : rest ? ' title="시장 쉬는 시간"' : ''}>${rest ? `<span>${short(c)}<i class="moon">🌙</i></span>` : short(c)}${na ? '<em class="croe">준비 중</em>' : p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : rest ? '<em class="croe rest">쉬는중</em>' : ''}</button>`;
+  }).join('');
+}
+setInterval(() => { if ($('#coins')) renderCoinChips(); }, 60e3); // 쉬는 시간이 시작·끝나면 1분 안에 바뀜
 
 // ── 데이터 ────────────────────────────────────────────────────
 async function refresh() {
@@ -812,12 +827,7 @@ function renderTrade() {
   }
   renderTools();
   renderBal();
-  $('#coins').innerHTML = COINS.map((c) => { // 종목 전부 작은 버튼으로(포지션 있으면 점·수익률)
-    const p = posOf(c);
-    const r = p ? livePnl(p).roe : 0;
-    const na = S.na && S.na[c];
-    return `<button type="button" class="chip ${c === ui.sym ? 'on' : ''}" data-sym="${c}"${na ? ' disabled title="바이비트에 아직 없어요"' : ''}>${short(c)}${na ? '<em class="croe">준비 중</em>' : p ? `<i class="pdot ${p.side}"></i><em class="croe ${r >= 0 ? 'up' : 'down'}" data-roe="${c}">${signed(r, 1)}%</em>` : ''}</button>`;
-  }).join('');
+  renderCoinChips();
 
   renderPxHead();
   drawChart();
@@ -1411,7 +1421,7 @@ const RENDER = {
       <button type="button" data-go="keys"><b>실전 바이비트 연결</b><span>${S.key ? `연결됨 · ${esc(S.key.apiKey.slice(0, 4))}••••` : cloud.enabled() && cloud.vault() ? '연결 안 됨 · 🔑 다른 기기 키 있음' : '연결 안 됨'}</span></button>
       <button type="button" data-go="auto"><b>오토 모드 설정</b><span>진입 신호·배율·비중·익절·추가 진입·자동 손절 · 추가 기능(날씨별 배율·폭풍 비중 줄임·거미줄 진입·흐름 뚜렷) · 변동성 레이더</span></button>
       <button type="button" data-go="manual"><b>🗳 회의 진입 설정(수동)</b><span>사무실에서 직접 연 회의로 진입할 때 · 증거금·배율·익절/손절·최소 확신도·판정 바로 진입</span></button>
-      ${cloud.OFF ? '' : `<button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : 'Google로 로그인하면 폰·패드를 꺼도 모의 투자·오토 모드가 계속 돌아요'}</span></button>`}
+      ${cloud.OFF ? '' : `<button type="button" data-go="cloud"><b>☁ 24시간 서버 ${cloud.enabled() ? '· 연결됨' : '· 로그인'}</b><span>${cloud.enabled() ? `${esc(cloud.email())} · ${beatText()}` : '이메일로 로그인하면 앱을 꺼도 모의 투자·오토 모드가 계속 돌아요'}</span></button>`}
       <button type="button" data-go="sync"><b>⇄ 기기 연동(깃허브)</b><span>${sync.enabled() ? `연결됨 · ${esc(sync.deviceName())} · ${sync.isLeader() ? '작동 중' : '보는 중'}` : '폰·패드·컴퓨터에서 같은 설정·기록 보기 · 깃허브 토큰 필요'}</span></button>
       <button type="button" data-go="backtest"><b>백테스트</b><span>지금 오토 설정을 과거 차트(최대 2년)에 돌려 보기</span></button>
       <button type="button" data-go="history"><b>매매 기록</b><span>종료된 매매 손익·앱 기록</span></button>
@@ -1883,14 +1893,12 @@ const RENDER = {
       el.innerHTML = `<section class="card guide"><div class="card-h"><b>☁ 24시간 서버</b></div>
         <p class="dim">로그인하면 서버(Supabase, 서울)가 1분마다 <b>모의 투자의 익절·손절·청산</b>과 <b>오토 모드</b>를 대신 돌려요. 폰과 패드를 다 꺼도 계속되고, 같은 계정이면 어느 기기에서나 같은 화면이에요.</p>
         ${agreeBox('cl-agree')}
-        <button type="button" class="btn gbtn big" data-act="clgoogle">${G_LOGO}<span>Google로 로그인</span></button>
-        <p class="dim small">처음 로그인한 기기의 모의 계좌·설정·기록이 서버로 올라가요. 그다음 기기는 서버 걸 받아와요. 무료 서버라 최대 20명까지 받아요. <a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p>
-        <button type="button" class="btn ghost" data-guide="server">📘 24시간 서버 자세히</button></section>
-        <details class="card" id="cl-mail"><summary><b>예전 이메일 계정으로 로그인</b></summary>
         <label class="field col"><span>이메일</span><input id="cl-email" class="sy-in" type="email" autocomplete="username" autocapitalize="off" value="${esc(store.lsGet('cloudEmail', ''))}"></label>
-        <label class="field col"><span>비밀번호</span><input id="cl-pw" class="sy-in" type="password" autocomplete="current-password"></label>
-        <button type="button" class="btn primary" data-act="cllogin">로그인</button>
-        <p class="dim small">새 계정은 Google로만 만들 수 있어요. 같은 이메일의 Google 계정으로 로그인하면 이 계정에 그대로 이어져요.</p></details>`;
+        <label class="field col"><span>비밀번호(8자 이상)</span><input id="cl-pw" class="sy-in" type="password" autocomplete="current-password"></label>
+        <div class="row2"><button type="button" class="btn primary" data-act="cllogin">로그인</button><button type="button" class="btn ghost" data-act="clsignup">처음이면 가입</button></div>
+        <p class="dim small">골드데스크 전용 서버예요 — 바이트데스크 계정과 따로라 새로 가입해요(같은 이메일 써도 돼요). 처음 로그인한 기기의 모의 계좌·설정·기록이 서버로 올라가요. 그다음 기기는 서버 걸 받아와요. 무료 서버라 최대 20명까지 받아요. <a href="privacy.html" target="_blank" rel="noopener">개인정보·이용 안내</a></p>
+        <button type="button" class="btn ghost" data-guide="server">📘 24시간 서버 자세히</button></section>
+`;
     } else {
       const b = cloud.info.beat;
       el.innerHTML = `<section class="card"><div class="card-h"><b>☁ 24시간 서버</b><span class="tag">연결됨</span></div>
@@ -1913,14 +1921,15 @@ const RENDER = {
       const act2 = b.dataset.act;
       if (act2 === 'clgoogle') {
         await startGoogle(b);
-      } else if (act2 === 'cllogin') {
+      } else if (act2 === 'cllogin' || act2 === 'clsignup') {
+        if (needAgree(el)) return;
         const mail = $('#cl-email').value.trim();
         const pw = $('#cl-pw').value;
         if (!mail || !pw) { toast('이메일과 비밀번호를 넣어주세요', true); return; }
         store.lsSet('cloudEmail', mail);
         b.disabled = true; b.textContent = '연결하는 중…';
         try {
-          await cloud.login(mail, pw);
+          if (act2 === 'clsignup') { if (pw.length < 8) throw new Error('비밀번호는 8자 이상이에요'); await cloud.signup(mail, pw); } else await cloud.login(mail, pw);
           if (S.run && S.run.on && S.mode === 'paper') log('info', null, '서버 연결 — 모의 오토 모드는 이제 서버가 이어서 돌려요');
           const r = await cloud.start({ applied: onRemote, status: cloudStatus }, { firstTime: true });
           toast(r.imported ? '서버에 연결했어요 — 이 기기 데이터를 서버로 올렸어요' : '서버에 연결했어요 — 서버 데이터를 받아왔어요');
@@ -2537,7 +2546,7 @@ function tgCard() {
       <div class="row2"><button type="button" class="btn ghost" data-act="tgtest">시험 보내기</button><button type="button" class="btn danger" data-act="tgoff">알림 끊기</button></div></section>`;
   }
   return `<section class="card guide" id="tgcard"><div class="card-h"><b>📨 텔레그램 알림</b><span class="tag">꺼짐</span></div>
-    <p class="dim small">앱을 꺼 둬도 진입·익절·손절·청산을 휴대폰 알림으로 받아요.</p>
+    <p class="dim small">앱을 꺼 둬도 진입·익절·손절·청산을 휴대폰 알림으로 받아요. <b>바이트데스크에 쓰는 봇과 다른 봇을 새로 만들어</b> 넣어 주세요(같은 봇이면 /stop 같은 명령이 섞여요).</p>
     <ol><li>텔레그램에서 <a href="https://t.me/BotFather" target="_blank" rel="noopener"><b>@BotFather</b></a>를 열고 <b>/newbot</b> → 봇 이름 → 아이디(끝이 bot)를 보내요.</li>
     <li>받은 <b>토큰</b>(숫자:긴 영문)을 복사해요.</li>
     <li>BotFather가 준 <b>내 봇 링크</b>를 열고 <b>시작(Start)</b>을 누르거나 아무 말이나 보내요.</li>

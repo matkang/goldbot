@@ -1,12 +1,11 @@
 // 24시간 서버(Supabase) 연결 — 로그인, 서버 데이터 받기, 서버에 명령 보내기.
-// Gold Desk 1단계: 아직 Gold Desk용 서버가 없어서 연결을 완전히 끔(OFF).
-//   바이트데스크 서버(bd)에 붙으면 같은 계정의 코인 설정·모의 계좌를 덮어쓰므로 절대 붙지 않게 — 주소도 비워 둠.
-//   2단계에서 Gold Desk 서버를 만들면 OFF = false, BASE·PK를 새 서버 것으로.
+// Gold Desk 2단계(1.3.0~): 골드데스크 전용 Supabase 프로젝트(골드데스크, 서울) · 함수 gd.
+//   바이트데스크 서버(bd)와 완전히 따로(계정·표·크론 모두 다른 프로젝트) — 절대 bd 주소로 바꾸지 말 것.
 import * as store from './store.js';
 
-export const OFF = true;
-export const BASE = '';
-const PK = '';
+export const OFF = false;
+export const BASE = 'https://cjxvwnzttivklzodsrod.supabase.co';
+const PK = 'sb_publishable_FDYbwJYerRfqH4SGn8jIUQ_tzYLBkH9';
 const KEYS = ['settings', 'paper', 'run', 'logs', 'tags', 'meets', 'prefs'];
 const POLL = 4000;
 
@@ -62,6 +61,11 @@ async function token() {
   return sess.access;
 }
 
+// 새 계정: 서버(gd/signup)가 이메일+비밀번호로 바로 만들어 줌(Google 로그인 대신) → 이어서 로그인
+export async function signup(mail, pw) {
+  await http('/functions/v1/gd/signup', { method: 'POST', body: { email: mail, password: pw } });
+  return login(mail, pw);
+}
 export async function login(mail, pw) {
   const t = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: String(mail).trim().toLowerCase(), password: pw } });
   keep(t, String(mail).trim().toLowerCase(), 'email');
@@ -199,16 +203,16 @@ export async function checkPassword(pw) {
 
 export async function get(path) { return http(path, { auth: true }); }
 export async function rpc(name, body) { return http(`/rest/v1/rpc/${name}`, { method: 'POST', body, auth: true }); }
-export async function command(ops) { return http('/functions/v1/bd/act', { method: 'POST', body: { ops }, auth: true }); }
+export async function command(ops) { return http('/functions/v1/gd/act', { method: 'POST', body: { ops }, auth: true }); }
 // 계정 삭제: 서버의 내 데이터(모의 계좌·기록·텔레그램·맡긴 실전 키)와 로그인 계정을 지움
 export async function deleteAccount() {
-  await http('/functions/v1/bd/act', { method: 'POST', body: { ops: [{ op: 'deleteMe', confirm: 'DELETE' }] }, auth: true });
+  await http('/functions/v1/gd/act', { method: 'POST', body: { ops: [{ op: 'deleteMe', confirm: 'DELETE' }] }, auth: true });
   logout();
 }
 
 // 서버에 명령(여러 개 한 번에). 결과로 온 최신 값을 바로 반영
 export async function act(ops) {
-  const j = await http('/functions/v1/bd/act', { method: 'POST', body: { ops }, auth: true });
+  const j = await http('/functions/v1/gd/act', { method: 'POST', body: { ops }, auth: true });
   if (j && j.kv) await apply(j.kv);
   return j;
 }
