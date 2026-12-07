@@ -617,6 +617,7 @@ details.card[open] > summary { margin-bottom: 8px; }
 .coin-row, .ofc-top .px-coins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .coin-row .chip, .ofc-top .px-coins .pchip { height: auto; min-height: 34px; padding: 5px 1px; font-size: 11.5px; line-height: 1.25; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .coin-row .chip { flex-direction: column; justify-content: center; height: 44px; min-height: 44px; } /* 쉬는중 줄이 있어도 없어도 같은 높이(1.4.1~) */
+.ofc-top .px-coins .pchip { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 44px; min-height: 44px; } /* 사무실 종목 버튼도 같은 높이(1.4.2~) */
 .coin-row .croe { font-size: 10px; }
 .coin-row .pdot { width: 5px; height: 5px; }
 .coin-row .chip:disabled, .px-coins .pchip:disabled { opacity: .4; }
