@@ -2,7 +2,7 @@
 // 골드데스크 서버 — /gd/tick(1분마다, 크론) · /gd/watch(15초마다) · /gd/act(앱 명령, 로그인 필요) · /gd/health
 // 로그인은 Supabase Auth(Google · 예전 이메일 계정). 가입 순서로 앞의 N명(자리)만 서버를 씀 — core.ts seats()
 import { rest, secret, mods, modsErr, verBackup, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminDeleteUser, adminCreateUser, seats, seated, hasSeat, forgetSeats, putSecret, tickHealth, code, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades, brakeAlert, news } from './core.ts';
-import { processLive, watchLive, liveClient, tgCommands, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, setKv, MAX_LEV } from './live.ts';
+import { processLive, watchLive, liveClient, tgCommands, dailySummary, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, setKv, MAX_LEV } from './live.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
 
@@ -14,7 +14,6 @@ const newsArg = (S: any, sym: string) => (newsOn(S) ? news(sym).then((r: any) =>
 const fmtN = (v: number, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
 const sgn = (v: number, d = 2) => `${v >= 0 ? '+' : ''}${fmtN(v, d)}`;
 const SRC: Record<string, string> = { rule: '규칙', office: '회의', manual: '수동' };
-const kstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 
 // 이번 처리 전후 모의 계좌를 비교해 텔레그램 알림 문장 만들기
 function events(before: any, after: any, srcOf: (x: any) => string, short: (s: string) => string, logs: any[], runBefore: any, runAfter: any) {
@@ -57,21 +56,6 @@ async function runAlert(uid: string, n: any, run: any, logs: any[], settings: an
     const why = ((logs || []).find((l: any) => /오토 모드 멈춤/.test(l.text)) || {}).text || '오토 모드 멈춤';
     await tgSend(n, `⏹ ${run && run.env === 'live' ? '[실전] ' : ''}${why}`);
   }
-}
-
-async function dailySummary(uid: string, n: any, st: any, run: any) {
-  const now = Date.now();
-  const today = kstDay(now);
-  const hourKst = new Date(now + 9 * 3600e3).getUTCHours();
-  if (hourKst < 9 || n.last_daily === today) return;
-  const ystart = Date.parse(`${kstDay(now - 86400e3)}T00:00:00+09:00`);
-  const yend = ystart + 86400e3;
-  const rows = await rest(`/rest/v1/trades?user_id=eq.${uid}&at=gte.${ystart}&at=lt.${yend}&select=pnl,mode`);
-  const line = (rs: any[]) => { const c = rs.length; const w = rs.filter((r: any) => r.pnl > 0).length; const p = rs.reduce((s: number, r: any) => s + Number(r.pnl), 0); return `거래 ${c}회${c ? ` · 승 ${w} 패 ${c - w} (${Math.round((w / c) * 100)}%)` : ''} · 손익 ${sgn(p)} USDT`; };
-  const pr = rows.filter((r: any) => r.mode === 'paper'); const lr = rows.filter((r: any) => r.mode === 'live');
-  const pos = st && st.pos ? Object.keys(st.pos).length : 0;
-  await tgSend(n, `📊 어제(${kstDay(ystart).slice(5).replace('-', '/')}) 성적\n[모의] ${line(pr)}\n잔고 ${fmtN(st ? st.balance : 0)} USDT · 열린 포지션 ${pos}개 · 오토 ${run && run.on && (run.env || 'paper') === 'paper' ? '켜짐' : '꺼짐'}${lr.length ? `\n[실전] ${line(lr)}` : ''}`);
-  await putNotify(uid, { last_daily: today });
 }
 
 async function processUser(uid: string) {
@@ -160,7 +144,7 @@ async function processUser(uid: string) {
       await runAlert(uid, n, state.S.run, state.S.logs || [], state.S.settings, strategy.short);
       await brakeAlert(uid, n, state.S.run, state.S.logs || []);
       if (n.down_alert_at) { await tgSend(n, '✅ 골드데스크 서버가 다시 정상으로 돌아가요'); await putNotify(uid, { down_alert_at: null }); }
-      if (o.daily !== false) await dailySummary(uid, n, st2, state.S.run);
+      if (o.daily !== false) await dailySummary(uid, n, st2, state.S.run, M); // 모의·실전 따로 한 통씩, 같은 모양(live.ts)
     }
   } catch { /* 알림 실패는 매매에 영향 없음 */ }
   // 서버가 살아 있다는 표시(앱 화면에 '서버 마지막 처리'로 보임)

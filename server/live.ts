@@ -275,6 +275,52 @@ export async function watchLive(uid: string, M: any, client: any, positions?: an
   return { busy: true };
 }
 
+// 매일 아침 9시(한국 시간) '어제 성적' 텔레그램 — 모의·실전 따로 한 통씩, 같은 모양:
+//   📊 [모의]/[실전] 어제(MM/DD) 성적
+//   거래 N회 · 승 W 패 L (승률) · 손익
+//   잔고 · 열린 포지션 · 오토 켜짐/꺼짐
+// 실전 칸은 서버에 실전 키가 있거나 어제 실전 거래가 있을 때만. 잔고는 모의의 잔고와 같은 뜻(평가 손익 빼고 USDT)
+const dayLine = (rs: any[]) => {
+  const c = rs.length;
+  const w = rs.filter((r: any) => Number(r.pnl) > 0).length;
+  const p = rs.reduce((s: number, r: any) => s + (Number(r.pnl) || 0), 0);
+  return `거래 ${c}회${c ? ` · 승 ${w} 패 ${c - w} (${Math.round((w / c) * 100)}%)` : ''} · 손익 ${sgn(p)} USDT`;
+};
+type DayPart = { tag: string; rows: any[]; bal: number | null; pos: number | null; auto: boolean };
+export function dailyText(day: string, parts: DayPart[]) {
+  // 모의·실전을 따로 한 통씩(같은 모양: 제목 · 거래 줄 · 잔고 줄)
+  return parts.map((p) => {
+    const st = p.bal === null && p.pos === null ? ['잔고·포지션 확인 못 함'] : [`잔고 ${p.bal === null ? '확인 못 함' : `${fmtN(p.bal)} USDT`}`, `열린 포지션 ${p.pos === null ? '?' : p.pos}개`];
+    return [`📊 [${p.tag}] 어제(${day.slice(5).replace('-', '/')}) 성적`, dayLine(p.rows), [...st, `오토 ${p.auto ? '켜짐' : '꺼짐'}`].join(' · ')].join('\n');
+  });
+}
+export async function dailySummary(uid: string, n: any, st: any, run: any, M: any, now = Date.now()) {
+  const today = kstDay(now);
+  const hourKst = new Date(now + 9 * 3600e3).getUTCHours();
+  if (hourKst < 9 || n.last_daily === today) return false;
+  const ystart = Date.parse(`${kstDay(now - 86400e3)}T00:00:00+09:00`);
+  const rows = (await rest(`/rest/v1/trades?user_id=eq.${uid}&at=gte.${ystart}&at=lt.${ystart + 86400e3}&select=pnl,mode`)) || [];
+  const lr = rows.filter((r: any) => r.mode === 'live');
+  const parts: DayPart[] = [{
+    tag: '모의', rows: rows.filter((r: any) => r.mode === 'paper'), bal: st ? Number(st.balance) || 0 : 0,
+    pos: st && st.pos ? Object.keys(st.pos).length : 0, auto: !!(run && run.on && (run.env || 'paper') === 'paper'),
+  }];
+  let client: any = null;
+  try { client = await liveClient(uid, M); } catch { /* 키를 못 풀면 잔고 없이 */ }
+  if (client || lr.length) {
+    let bal: number | null = null;
+    let pos: number | null = null;
+    if (client) {
+      try { const w = await client.wallet(); bal = w.usdt || w.equity || 0; } catch { /* 확인 못 함 */ }
+      try { pos = (await client.positions()).length; } catch { /* 확인 못 함 */ }
+    }
+    parts.push({ tag: '실전', rows: lr, bal, pos, auto: !!(run && run.on && run.env === 'live') });
+  }
+  for (const t of dailyText(kstDay(ystart), parts)) await tgSend(n, t); // 모의 먼저, 실전은 따로 한 통
+  await putNotify(uid, { last_daily: today });
+  return true;
+}
+
 // 텔레그램 명령: /stop(오토 멈춤 + 서버 실전 키 쓰기 중지) · /status · /help
 export async function tgCommands(uid: string, M: any, extra: { admin?: () => Promise<string> } = {}) {
   const n = await getNotify(uid);

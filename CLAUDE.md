@@ -33,6 +33,8 @@
   - Google 로그인(1.3.2~): `cloud.checkGoogle`이 `/auth/v1/settings`의 `external.google`을 보고 켜져 있을 때만 버튼(`googleReady`, 기기에 `gOn` 기억) · 이메일로 로그인된 화면엔 "Google 로그인으로 바꾸기"(1.3.3~, 같은 Gmail이면 같은 계정으로 이어짐). 켜는 건 형이 대시보드에서(Google Cloud OAuth 클라이언트 → Supabase Providers Google · URL 설정 `https://matkang.github.io/goldbot/`).
   - 로그인 = **이메일+비밀번호**(Google 없음): `/gd/signup`이 확인된 계정으로 바로 만들어 줌(`cloud.signup`) · 자리 20명(`app_secret.max_users`) · 맨 처음 계정 = 관리자.
   - 크론: `golddesk-tick`(1분) · `golddesk-watch-live`(15초) · `golddesk-watch`(5분, 서버 멈춤 텔레그램) · `golddesk-backup`(매일 03:07 KST).
+  - 텔레그램 '어제 성적'(1.3.5~, 바이트데스크 3.4.1·3.4.2와 같음): `live.ts dailySummary`가 모의·실전 따로 한 통씩(`dailyText`), 실전 통은 서버 실전 키가 있거나 어제 실전 거래가 있을 때만. 시험 `tests/server/daily_test.ts`.
+  - 기록·주문 안내의 증거금 = 실제 주문 수량 기준(`entryPlan().used`, 거미줄은 `engine.webMargin`, 1.3.5~ · 바이트데스크 3.3.7과 같음).
   - 텔레그램: 바이트데스크와 **다른 봇**을 쓰라고 화면에 안내(같은 봇이면 명령이 섞임).
   - 이 컨테이너에선 골드데스크 Supabase 주소가 막혀 있음 → 확인은 SQL `net.http_get(.../gd/health)` 후 `net._http_response`로.
 - **같은 사이트(matkang.github.io) 분리**: IndexedDB `golddesk`, localStorage 키 앞글자 `gd.`(`store.lsGet/lsSet/lsClear` — 직접 `localStorage` 쓰지 말 것), 캐시 `gd-`, Web Lock `golddesk-engine`, 주문 꼬리표 `gd-…`, 깃허브 연동 파일 `golddesk-sync.json`. '이 기기 데이터 지우기'는 `gd.` 키만 지움.

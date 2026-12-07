@@ -110,7 +110,10 @@ with sync_playwright() as pw:
     check('B2 잔액 카드 10,000 USDT(모의)', '10,000.00' in bal and 'USDT(모의)' in bal, bal.replace('\n', ' '))
     check('B3 차트 출처 표시', '바이비트 실시간 시세' in txt(pg, '#chartsrc'))
     pv = txt(pg, '#preview')
-    check('B4 주문 미리보기 계산(1,000×20배)', '1,000.00' in pv and '20배' in pv, pv)
+    import re as _re
+    _m = _re.search(r'증거금 ([0-9,.]+) .*× 20배 = 약 ([0-9,.]+) .*\(([0-9.]+)개\)', pv)
+    _mg, _nt = (float(_m.group(1).replace(',', '')), float(_m.group(2).replace(',', ''))) if _m else (0, 0)
+    check('B4 주문 미리보기 계산(목표 1,000×20배 · 증거금은 실제 수량 기준)', _m and 990 < _mg <= 1000 and abs(_mg * 20 - _nt) < 0.05 and '20배' in pv, pv)
     check('B5 주문 버튼 (모의) 표시', '(모의)' in txt(pg, '[data-act=order]'))
     pg.click('[data-act=order]'); pg.wait_for_timeout(300)
     check('B6 주문 확인창 모의 안내', '모의' in txt(pg, '#sheet'))

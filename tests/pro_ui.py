@@ -22,7 +22,7 @@ def txt(pg, sel): return pg.inner_text(sel) if pg.query_selector(sel) else ''
 def location_hash(pg): return pg.evaluate('() => location.hash')
 H = {'access-control-allow-origin': '*', 'content-type': 'application/json'}
 NEWS = {'ok': True, 'items': [
-    {'title': '비트코인, 9만 달러 다시 넘봐', 'src': '코인데스크', 'link': 'https://example.com/a', 'at': 0},
+    {'title': '금값 다시 사상 최고 넘봐', 'src': '경제신문', 'link': 'https://example.com/a', 'at': 0},
     {'title': '<b>나쁜</b> 링크 뉴스', 'src': '어딘가', 'link': 'javascript:alert(1)', 'at': 0},
 ]}
 
@@ -46,7 +46,7 @@ def setup(b, settings=None, bear=False, news_items=None):
         m.news_hits += 1
         it = [{**x, 'at': int(__import__('time').time() * 1000) - 3600e3} for x in (news_items or NEWS['items'])]
         route.fulfill(status=200, headers=H, body=json.dumps({'ok': True, 'items': it}))
-    ctx.route('**/functions/v1/bd/news**', news)
+    ctx.route('**/functions/v1/gd/news**', news)  # 골드데스크 서버(gd) 뉴스
     pg = ctx.new_page()
     errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -168,7 +168,7 @@ with sync_playwright() as pw:
     op = [l for l in logs(pg) if '1차 진입' in l]
     check('W1 신호 → 거미줄 1/10칸만 먼저 진입', p1 and w.get('n') == 10 and w.get('done') == 1 and abs(p1['size'] - w['slice']) < 1e-9 and op and '거미줄 1/10칸 먼저' in op[0], (op[:1], w))
     an_storm = op and '폭풍이라 30% 줄임' in op[0]
-    margin = float(op[0].split('증거금 ')[1].split(' ')[0]) if op else 0
+    margin = float(op[0].split('다 채우면 ')[1].split(' ')[0]) if op else 0
     check('W2 폭풍이면 1차 증거금 30% 줄임(잔고 10,000 × 10% × 0.7 ≈ 700)', an_storm and abs(margin - 700) < 25, op[:1])
     check('W3 오토 카드에 거미줄 1/10칸', '거미줄 1/10칸' in txt(pg, '#autocard'), txt(pg, '#autocard')[:200])
     # 2.5칸만큼 밀림 → 15초 점검에 3칸까지
@@ -234,25 +234,25 @@ with sync_playwright() as pw:
         ev = txt(pg, '.evmodal')
         for k, name in [('1H 박스', 'E2 1H 박스'), ('볼린저(20,2σ) 상단', 'E3 볼린저 상단·하단·중심'), ('EMA 20/50/200', 'E4 EMA 20/50/200'), ('15분 모멘텀', 'E5 15분 모멘텀'), ('거래량 20봉 평균 대비', 'E6 거래량 20봉 평균 대비'), ('20일선 대비', 'E7 15분봉 20선·20일선'), ('보고서 점수 합계', 'E8 실제 판정 근거(보고서 점수 합계) 표시')]:
             check(name, k in ev, ev[:300])
-        check('E9 뉴스 근거 칸 없음 · 뉴스 서버에 안 물음(골드데스크는 아직 서버가 없음)', '뉴스 근거' not in ev and m.news_hits == 0 and pg.query_selector('.evmodal #ev-news') is None, str(m.news_hits))
+        check('E9 뉴스 근거 칸(골드데스크 서버 gd에서 받음 · 이상한 링크는 안 걸림)', '뉴스 근거' in ev and '금값 다시' in ev and m.news_hits >= 1 and not pg.query_selector('.evmodal a[href^="javascript"]'), str(m.news_hits))
         deb = txt(pg, '.evmodal .ev-debate')
         check('E11 토론 결론(매수·매도 근거, 이모티콘·BULL·BEAR 글자 없음)', '매수 근거' in deb and '매도 근거' in deb and 'BULL' not in deb and 'BEAR' not in deb and '🐂' not in deb and '🐻' not in deb, deb[:120])
         secs = pg.eval_on_selector_all('.evmodal .ev-sec', 'els => els.map(e => e.textContent)')
         check('E14 판정 설명에 뉴스 점수 없음 · 회의에 뉴스 단계 없음', '뉴스 점수' not in ev and pg.query_selector('.evmodal .ev-tone') is None and not any('뉴스(최근' in x['text'] for x in (idb(pg, 'meets') or {}).get('XAUUSDT', {}).get('steps', [])), ev[-200:])
-        check('E11b 토론 결론이 맨 위(차트 근거보다 먼저)', len(secs) == 2 and '토론 결론' in secs[0] and '차트 근거' in secs[1], str(secs))
+        check('E11b 순서: 토론 결론 → 차트 근거 → 뉴스 근거', len(secs) == 3 and '토론 결론' in secs[0] and '차트 근거' in secs[1] and '뉴스 근거' in secs[2], str(secs))
         pg.click('.evmodal [data-evx]'); pg.wait_for_timeout(400)
         check('E12 × 누르면 닫힘', pg.query_selector('.evmodal:not([hidden])') is None)
     check('E13 오류 없음', not errs, str(errs[:2]))
     ctx.close()
 
-    # ── 4b. 예전 설정에 뉴스 반영(pro.news)이 켜져 있어도: 서버가 없으니 뉴스를 안 받고 판정에도 안 씀 ──
+    # ── 4b. 뉴스 반영(pro.news)을 켜면: 골드데스크 서버에서 뉴스를 받아 이슈 분석에 한 줄(1.3.0~ 서버 생김) ──
     m, ctx, pg, errs = setup(b, {'pro': {'news': True}}, bear=True)
     pg.click('[data-mode=office]'); pg.wait_for_timeout(500)
     pg.click('#meet-btn'); pg.wait_for_timeout(27000)
     mt = (idb(pg, 'meets') or {}).get('XAUUSDT', {})
     nst = [x['text'] for x in mt.get('steps', []) if '뉴스(최근' in x['text']]
     sc = mt.get('ev', {}).get('score', {})
-    check('N3 뉴스 반영이 켜져 있어도 뉴스 서버에 안 물음 · 이슈 분석에 뉴스 줄 없음 · 점수에 뉴스 없음', m.news_hits == 0 and not nst and mt.get('final') and not sc.get('news') and not mt.get('ev', {}).get('news'), json.dumps(sc)[:160])
+    check('N3 뉴스 반영 켜면 뉴스 서버에 묻고 이슈 분석에 뉴스 줄 · 판정 근거에 뉴스', m.news_hits >= 1 and nst and mt.get('final') and 'news' in sc and mt.get('ev', {}).get('news'), json.dumps(sc)[:160])
     check('N6 오류 없음', not errs, str(errs[:2]))
     ctx.close()
     b.close()

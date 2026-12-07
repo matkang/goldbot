@@ -545,7 +545,7 @@ async function addMore(sym, pos, t, src, { an, px, ap, fast = false }) {
     exitTxt = ` · 익절 ${tp}${sl !== undefined ? ` · 손절 ${sl}` : ''}`;
   }
   await tagTrade(sym, t.src || src);
-  log('add', sym, `[${SRC_NAME[src]}] ${short(sym)} ${pos.side === 'long' ? '롱' : '숏'} 같은 방향 신호로 추가 매수 (${t.adds}/${cfg.addMax ?? 3}) · 증거금 ${plan.margin.toFixed(2)} ${unit()}${exitTxt}${fast ? ' · 속도 조절(15분 흐름이 같은 방향이라 간격 절반)' : ''}`);
+  log('add', sym, `[${SRC_NAME[src]}] ${short(sym)} ${pos.side === 'long' ? '롱' : '숏'} 같은 방향 신호로 추가 매수 (${t.adds}/${cfg.addMax ?? 3}) · 증거금 ${plan.used.toFixed(2)} ${unit()}${exitTxt}${fast ? ' · 속도 조절(15분 흐름이 같은 방향이라 간격 절반)' : ''}`);
   await refreshFn();
 }
 
@@ -615,6 +615,11 @@ function webStart(sym, plan, px, slDist, inst) {
   const w = webPlan({ qty: plan.qty, price: px, n: pro.webN || 10, inst, slDist });
   if (!w) { log('info', sym, `${short(sym)} 금액이 작아 거미줄로 나눌 수 없어 한 번에 진입해요`); return null; }
   return { ...w, done: 1, first: px, at: Date.now(), gain: 0 };
+}
+// 기록에 쓰는 증거금: 실제 주문 수량 기준(목표 % 금액이 아니라) · 거미줄이면 지금 들어간 칸 + 다 채우면 얼마
+function webMargin(plan, web, px, lev) {
+  if (!web) return `${plan.used.toFixed(2)} ${unit()}`;
+  return `${((web.slice * px) / lev).toFixed(2)} ${unit()} · 거미줄 1/${web.n}칸 먼저(다 채우면 ${((web.slice * web.n * px) / lev).toFixed(2)} ${unit()})`;
 }
 function webCount() {
   S.run.webStat = S.run.webStat || { n: 0, full: 0, gain: 0 };
@@ -690,7 +695,7 @@ async function openOffice0(sym, m, an, meta = null) {
   if (S.run.ovote) delete S.run.ovote[sym];
   await saveRun();
   await tagTrade(sym, 'office', meta || { conf: m.conf, side: m.final });
-  log('open', sym, `[회의] ${short(sym)} ${m.final === 'long' ? '롱' : '숏'} 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${web ? ` · 거미줄 1/${web.n}칸 먼저(다 채우면 이 증거금)` : ''} · 익절 ${tp} · 손절 ${sl}`);
+  log('open', sym, `[회의] ${short(sym)} ${m.final === 'long' ? '롱' : '숏'} 진입 · ${lev}배 · 증거금 ${webMargin(plan, web, ap.px, lev)} · 익절 ${tp} · 손절 ${sl}`);
   await refreshFn();
 }
 
@@ -725,7 +730,7 @@ async function open0(sym, side, an, px, src = 'rule', meta = null) {
   if (meta && S.run.ovote) delete S.run.ovote[sym]; // 진입했으니 연속 판정은 처음부터
   await saveRun();
   await tagTrade(sym, src, meta || (an && an.signal ? { side, strength: an.signal.strength } : null));
-  log('open', sym, `${(S.settings.auto.source || 'rule') === 'both' ? `[${SRC_NAME[src]}] ` : ''}${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${pct < cfg.firstPct ? `(폭풍이라 ${pro.stormFirstCut}% 줄임)` : ''}${web ? ` · 거미줄 1/${web.n}칸 먼저(다 채우면 이 증거금)` : ''} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
+  log('open', sym, `${(S.settings.auto.source || 'rule') === 'both' ? `[${SRC_NAME[src]}] ` : ''}${short(sym)} ${side === 'long' ? '롱' : '숏'} 1차 진입 · ${lev}배 · 증거금 ${webMargin(plan, web, px, lev)}${pct < cfg.firstPct ? `(폭풍이라 ${pro.stormFirstCut}% 줄임)` : ''} · 익절 ${tp}${sl0 ? ` · 손절 ${sl0}` : ''}`);
   await refreshFn();
   const p = posOf(sym);
   if (p && !ex && cfg.autoSl && cfg.slAfterStage <= 1) await placeSl(sym, p, inst, 1);
@@ -749,7 +754,7 @@ async function manage(sym, pos, t, an, cfg) {
     } else {
       await S.client.marketOrder({ symbol: sym, side: pos.side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step) });
       t.stage = due.stage;
-      log('add', sym, `${short(sym)} ${due.stage}차 추가 진입 — ${due.why} · 증거금 ${plan.margin.toFixed(2)} ${unit()}`);
+      log('add', sym, `${short(sym)} ${due.stage}차 추가 진입 — ${due.why} · 증거금 ${plan.used.toFixed(2)} ${unit()}`);
     }
     t.lastAddAt = Date.now();
     await saveRun();

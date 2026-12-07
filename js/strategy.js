@@ -299,7 +299,8 @@ export function entryPlan({ available, price, lev, pct, inst }) {
   const minQty = Math.max(inst.minQty, Math.ceil((inst.minNotional / price) / step - 1e-9) * step);
   const tooSmall = qty < minQty;
   if (qty > inst.maxQty) qty = Math.floor(inst.maxQty / step) * step;
-  return { margin, qty, minQty, tooSmall, notional: qty * price };
+  // margin = 목표(잔고 × %) · used = 실제 주문 수량 기준 증거금(최소 단위로 내림해서 목표보다 작을 수 있음 — 기록·안내엔 이걸 씀)
+  return { margin, used: (qty * price) / lev, qty, minQty, tooSmall, notional: qty * price };
 }
 
 export function tpPrice(avg, side, lev, tpPct) {

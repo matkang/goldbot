@@ -32,7 +32,7 @@ export async function openManual({ sym, side, pct, lev, tpPct, slPct, tpPrice: t
   if (sl && (px - Number(sl)) * dir <= 0) throw new Error('지금 가격이 이미 손절가를 넘었어요 — 회의를 다시 열어주세요');
   await S.client.marketOrder({ symbol: sym, side: side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step), tp, sl });
   await tagTrade(sym, src, { side, hand: 1 }); // hand = 사람이 직접 연 진입(오토 '이어받기'가 찾음)
-  log('open', sym, `[${slAt ? '판정' : '수동'}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.margin.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}${sl ? ` · 손절 ${sl}` : ''}`);
+  log('open', sym, `[${slAt ? '판정' : '수동'}] ${short(sym)} ${side === 'long' ? '롱' : '숏'} · ${lev}배 · 증거금 ${plan.used.toFixed(2)} ${unit()}${tp ? ` · 익절 ${tp}` : ''}${sl ? ` · 손절 ${sl}` : ''}`);
 }
 
 export async function addManual({ sym, pct, keepTpPct }) {
@@ -44,7 +44,7 @@ export async function addManual({ sym, pct, keepTpPct }) {
   const plan = entryPlan({ available: w.available * 0.95, price: lastPx(sym), lev: p.lev, pct, inst });
   if (plan.tooSmall) throw new Error('추가할 잔고가 부족해요');
   await S.client.marketOrder({ symbol: sym, side: p.side === 'long' ? 'Buy' : 'Sell', qty: roundStep(plan.qty, inst.step) });
-  log('add', sym, `[수동] ${short(sym)} 추가 진입 · 증거금 ${plan.margin.toFixed(2)} ${unit()}`);
+  log('add', sym, `[수동] ${short(sym)} 추가 진입 · 증거금 ${plan.used.toFixed(2)} ${unit()}`);
   return keepTpPct;
 }
 

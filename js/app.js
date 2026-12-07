@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.3.4';
+const VERSION = '1.3.5';
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
@@ -1097,7 +1097,7 @@ async function updatePreview() {
     const sl = ui.sl ? fixedSlPrice(p.px, ui.side, Math.min(ui.lev, p.inst.maxLev), ui.sl) : 0;
     el.textContent = p.tooSmall
       ? `잔고가 적어요 — 최소 수량 ${p.minQty}개 (증거금 약 ${money(p.minQty * p.px / ui.lev)} ${unit()})`
-      : `증거금 ${money(p.margin)} ${unit()} × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} ${unit()} (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''}${sl ? ` · 손절 ${fmtPrice(sl)}` : ''} · 최대 ${p.inst.maxLev}배`;
+      : `증거금 ${money(p.used)} ${unit()} × ${Math.min(ui.lev, p.inst.maxLev)}배 = 약 ${money(p.notional)} ${unit()} (${p.qty.toFixed(6).replace(/\.?0+$/, '')}개)${tp ? ` · 익절 ${fmtPrice(tp)}` : ''}${sl ? ` · 손절 ${fmtPrice(sl)}` : ''} · 최대 ${p.inst.maxLev}배`;
   } catch (e) {
     el.textContent = bybit.explain(e);
   }
@@ -1179,7 +1179,7 @@ async function onTradeClick(e) {
       let p;
       try { p = await act.preview({ sym: ui.sym, pct: ui.pct, lev: ui.lev }); } catch (err) { toast(bybit.explain(err), true); return; }
       const ok = await confirmSheet(`${short(ui.sym)} ${ui.side === 'long' ? '롱' : '숏'} 주문`, [
-        `증거금 ${money(p.margin)} ${unit()} · ${Math.min(ui.lev, p.inst.maxLev)}배`,
+        `증거금 ${money(p.used)} ${unit()} · ${Math.min(ui.lev, p.inst.maxLev)}배`,
         `포지션 크기 약 ${money(p.notional)} ${unit()}`,
         ui.tp ? `익절: 증거금 대비 +${ui.tp}%` : '익절 없음',
         ui.sl ? `손절: 증거금 대비 -${ui.sl}%` : '손절 없음',
