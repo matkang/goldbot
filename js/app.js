@@ -22,7 +22,7 @@ import { createOfficeView } from './officeview.js';
 import { meeting, NEWS_W, NEWS_HRS } from './analysis.js';
 import { renderGuide } from './guide.js';
 
-const VERSION = '1.4.2';
+const VERSION = '1.4.3';
 // % 고르는 버튼: 5% + 10%~100% 10단위 전부(익절·손절·비중·추가 진입·닫기)
 const PCTS = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -1928,7 +1928,7 @@ const RENDER = {
         ${cloud.googleReady() && !cloud.viaGoogle() ? `<button type="button" class="btn gbtn" data-act="clgoogle">${G_LOGO}<span>Google 로그인으로 바꾸기</span></button><p class="dim small">이 이메일과 같은 Gmail로 로그인하면 지금 계정·기록 그대로 이어져요(다른 구글 계정이면 새 계정이 돼요).</p>` : ''}
         <button type="button" class="btn danger" data-act="cllogout">로그아웃</button></section>${tgCard()}
         <section class="card"><div class="card-h"><b>계정 삭제</b></div>
-        <p class="dim small">서버에 있는 내 모의 계좌·거래 기록·텔레그램 설정·맡긴 실전 키를 모두 지우고 계정을 없애요. 되돌릴 수 없어요. 바이비트 계정과 거기 열린 포지션은 그대로예요.</p>
+        <p class="dim small">서버에 있는 내 Gold Desk 모의 계좌·거래 기록·텔레그램 설정·맡긴 실전 키를 모두 지워요. 되돌릴 수 없어요. 로그인 계정은 Coin Desk와 같이 써서 남고, 바이비트 계정과 거기 열린 포지션도 그대로예요.</p>
         <button type="button" class="btn danger" data-act="cldelete">계정 삭제</button></section>`;
       if (!tgState) tgLoad();
     }
@@ -1962,13 +1962,13 @@ const RENDER = {
         cloud.logout(); toast('로그아웃했어요');
         setTimeout(() => location.reload(), 600);
       } else if (act2 === 'cldelete') {
-        if (!(await confirmSheet('계정을 지울까요?', ['서버의 내 모의 계좌·거래 기록·텔레그램 설정·맡긴 실전 키가 모두 지워져요.', '서버가 돌리던 오토(모의·실전)도 멈춰요. 바이비트에 열린 포지션은 걸어 둔 익절·손절대로 그대로예요.'], '다음', true))) return;
+        if (!(await confirmSheet('계정을 지울까요?', ['서버의 내 Gold Desk 모의 계좌·거래 기록·텔레그램 설정·맡긴 실전 키가 모두 지워져요. 로그인 계정은 Coin Desk와 같이 써서 남아요.', '서버가 돌리던 오토(모의·실전)도 멈춰요. 바이비트에 열린 포지션은 걸어 둔 익절·손절대로 그대로예요.'], '다음', true))) return;
         if (!(await confirmSheet('정말 지울까요?', ['되돌릴 수 없어요. 이 기기에는 마지막으로 받은 데이터가 남아 로그인 없이 계속 쓸 수 있어요.'], '계정 삭제', true))) return;
         b.disabled = true; b.textContent = '지우는 중…';
         try {
           await cloud.deleteAccount();
           if (S.run && S.run.on) await engine.stop('계정 삭제');
-          toast('계정을 지웠어요');
+          toast('Gold Desk 서버 데이터를 지웠어요');
           setTimeout(() => location.reload(), 900);
         } catch (err) { toast(err.message, true); RENDER.cloud(); }
       }

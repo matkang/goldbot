@@ -18,9 +18,9 @@ with sync_playwright() as pw:
     def sb(route):
         calls.append((route.request.url, route.request.post_data))
         route.fulfill(status=400, headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json'}, body=json.dumps({'error': '이미 가입된 이메일이에요 — 로그인해 주세요'}))
-    ctx.route('https://cjxvwnzttivklzodsrod.supabase.co/**', sb)
+    ctx.route('https://ywpdwcnzkykbbqocgzew.supabase.co/**', sb)
     bad = []
-    ctx.route('https://ywpdwcnzkykbbqocgzew.supabase.co/**', lambda r: (bad.append(r.request.url), r.abort()))
+    ctx.route('https://cjxvwnzttivklzodsrod.supabase.co/**', lambda r: (bad.append(r.request.url), r.abort()))  # 1.4.3~ 예전 골드데스크 프로젝트(일시정지)
     pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.clock.install(time=1797163200)  # 2026-12-13(일) 12:00 UTC = 뉴욕 일요일 아침(초 단위)
@@ -45,10 +45,10 @@ with sync_playwright() as pw:
     pg.fill('#cl-email', 'a@b.co'); pg.fill('#cl-pw', 'abcdefgh'); pg.click('[data-act="clsignup"]'); pg.wait_for_timeout(1200)
     check('R4 가입은 골드데스크 서버 gd/signup으로', any('/functions/v1/gd/signup' in u and 'a@b.co' in (d or '') for u, d in calls))
     check('R5 서버 오류 말이 화면에 보임', '이미 가입된' in pg.inner_text('body'))
-    ctx.route('https://cjxvwnzttivklzodsrod.supabase.co/auth/v1/settings', lambda r: r.fulfill(status=200, headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json'}, body=json.dumps({'external': {'google': True, 'email': True}})))
+    ctx.route('https://ywpdwcnzkykbbqocgzew.supabase.co/auth/v1/settings', lambda r: r.fulfill(status=200, headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json'}, body=json.dumps({'external': {'google': True, 'email': True}})))
     pg.reload(); pg.wait_for_timeout(2500); pg.evaluate("location.hash = '#cloud'"); pg.wait_for_timeout(1000)
     check('R8 서버에서 Google을 켜면 Google 로그인 버튼이 생김(이메일도 그대로)', pg.is_visible('[data-act="clgoogle"]') and pg.is_visible('[data-act="clsignup"]'))
-    check('R6 바이트데스크 서버엔 한 번도 안 붙음', not bad)
+    check('R6 예전 골드데스크 프로젝트엔 한 번도 안 붙음(1.4.3~ 서버 합침)', not bad)
     check('R7 페이지 오류 없음', not errs)
     b.close()
 print(f'총 {len(R)}개 중 통과 {sum(R)}개'); sys.exit(0 if all(R) else 1)

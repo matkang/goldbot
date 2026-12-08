@@ -1,13 +1,16 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
-// 골드데스크 서버 공용(바이트데스크 서버를 바탕으로, 완전히 따로인 Supabase 프로젝트) — 앱의 모듈(app/*.js)을 그대로 불러와 같은 규칙으로 계산한다.
-// 저장은 public.kv(사용자별 key → value, rev). 동시에 고치면 rev가 달라 다시 시도.
+// 골드데스크 서버 공용(바이트데스크 서버를 바탕으로) — 앱의 모듈(app/*.js)을 그대로 불러와 같은 규칙으로 계산한다.
+// 1.4.3~: 바이트데스크 Supabase 프로젝트 안에서 돎(형 지시 2026-12-08, 프로젝트 합치기). Coin Desk 표와 안 겹치게
+// 모든 표·함수 이름 앞에 gd_ 를 붙임 → 코드에선 예전 이름(/rest/v1/kv)을 쓰고 rest()가 /rest/v1/gd_kv 로 바꿔 보냄.
+// 저장은 public.gd_kv(사용자별 key → value, rev). 동시에 고치면 rev가 달라 다시 시도.
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 let SB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 if (!SB_KEY) { try { const ks = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); SB_KEY = Object.values(ks)[0] as string || ''; } catch { /* 없음 */ } }
 const authH = () => (SB_KEY.startsWith('sb_secret_') ? { apikey: SB_KEY } : { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` });
 
+export const gdPath = (p: string) => p.replace(/^\/rest\/v1\/(rpc\/)?([a-z_]+)/, '/rest/v1/$1gd_$2');
 export async function rest(path: string, opt: RequestInit = {}) {
-  const r = await fetch(`${SB_URL}${path}`, { ...opt, headers: { ...authH(), 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+  const r = await fetch(`${SB_URL}${gdPath(path)}`, { ...opt, headers: { ...authH(), 'Content-Type': 'application/json', ...(opt.headers || {}) } });
   const t = await r.text();
   if (!r.ok) throw new Error(`DB ${r.status}: ${t.slice(0, 200)}`);
   return t ? JSON.parse(t) : null;

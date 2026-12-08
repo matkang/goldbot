@@ -1,7 +1,7 @@
 // @ts-nocheck — 앱 JS 모듈을 그대로 쓰는 서버라 타입 검사는 끔
 // 골드데스크 서버 — /gd/tick(1분마다, 크론) · /gd/watch(15초마다) · /gd/act(앱 명령, 로그인 필요) · /gd/health
 // 로그인은 Supabase Auth(Google · 예전 이메일 계정). 가입 순서로 앞의 N명(자리)만 서버를 씀 — core.ts seats()
-import { rest, secret, mods, modsErr, verBackup, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminDeleteUser, adminCreateUser, seats, seated, hasSeat, forgetSeats, putSecret, tickHealth, code, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades, brakeAlert, news } from './core.ts';
+import { rest, secret, mods, modsErr, verBackup, loadCommit, withUser, fillTickers, json, cors, saveKv, loadKv, KEYS, userFromJwt, adminCreateUser, seats, seated, hasSeat, forgetSeats, putSecret, tickHealth, code, getNotify, putNotify, tgCall, tgSend, syncPaperTrades, putTrades, brakeAlert, news } from './core.ts';
 import { processLive, watchLive, liveClient, tgCommands, dailySummary, putLiveKey, delLiveKey, setLiveEnabled, getLiveKey, markLive, stopRun, setKv, MAX_LEV } from './live.ts';
 // 1분마다(pg_cron → pg_net) 불림: 모의 포지션 익절·손절·청산 감시 + 오토 모드 판단. 폰·패드가 꺼져 있어도 돈다.
 
@@ -303,7 +303,8 @@ async function actHandler(req: Request) {
   try { body = await req.json(); } catch { return json({ error: '잘못된 요청' }, 400); }
   const uid = user.id;
   const ops: any[] = Array.isArray(body.ops) ? body.ops : [];
-  // 계정 삭제(자리가 없어도 할 수 있음): 서버에 맡긴 실전 키부터 지워 더는 주문이 안 나가게 → 계정 지움(모든 표가 같이 지워짐)
+  // 계정 삭제(자리가 없어도 할 수 있음): 서버에 맡긴 실전 키부터 지워 더는 주문이 안 나가게 → Gold Desk 표의 내 행만 지움.
+  // 1.4.3~: 로그인 계정은 Coin Desk(바이트데스크)와 같이 쓰므로 지우지 않음(지우면 Coin Desk 계정까지 사라짐)
   if (ops.length === 1 && ops[0].op === 'deleteMe') {
     if (ops[0].confirm !== 'DELETE') return json({ error: '확인 값이 없어요' }, 400);
     const seat = await seats(true);
@@ -311,7 +312,7 @@ async function actHandler(req: Request) {
     if (uid === seat.owner) return json({ error: '관리자 계정은 앱에서 지울 수 없어요' }, 403);
     try {
       await rest(`/rest/v1/live_key?user_id=eq.${uid}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
-      await adminDeleteUser(uid);
+      for (const t of ['kv', 'kv_backup', 'trades', 'notify']) await rest(`/rest/v1/${t}?user_id=eq.${uid}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
       forgetSeats();
       return json({ ok: true, deleted: true });
     } catch (e) { return json({ error: String((e as Error).message || e) }, 400); }
